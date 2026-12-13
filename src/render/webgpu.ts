@@ -2,7 +2,7 @@ import type { ImageSource } from '../core/node.js';
 import type { RGBA } from '../core/style.js';
 import type { GlyphAtlas } from '../text/atlas.js';
 import { BYTES_PER_INSTANCE, FLOATS_PER_INSTANCE, type DrawList } from './drawlist.js';
-import type { Renderer, Viewport } from './renderer.js';
+import { TextureCache, type Renderer, type Viewport } from './renderer.js';
 import { WGSL } from './shaders.js';
 
 export async function createWebGPURenderer(canvas: HTMLCanvasElement, atlasSize: number): Promise<Renderer | null> {
@@ -29,7 +29,7 @@ class WebGPURenderer implements Renderer {
   private atlasBindGroup: GPUBindGroup;
   private atlasGeneration = -1;
   private instances: GPUBuffer | null = null;
-  private images = new WeakMap<ImageSource, { texture: GPUTexture; bindGroup: GPUBindGroup }>();
+  private images = new TextureCache<ImageSource, { texture: GPUTexture; bindGroup: GPUBindGroup }>((e) => e.texture.destroy());
   private uniformData = new Float32Array(4);
 
   constructor(
@@ -95,8 +95,7 @@ class WebGPURenderer implements Renderer {
   }
 
   private imageBindGroup(src: ImageSource): GPUBindGroup {
-    let entry = this.images.get(src);
-    if (!entry) {
+    return this.images.get(src, () => {
       const w = src.width, h = src.height;
       const texture = this.device.createTexture({
         size: [w, h],
@@ -104,10 +103,8 @@ class WebGPURenderer implements Renderer {
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
       });
       this.device.queue.copyExternalImageToTexture({ source: src }, { texture, premultipliedAlpha: true }, [w, h]);
-      entry = { texture, bindGroup: this.bindGroup(texture) };
-      this.images.set(src, entry);
-    }
-    return entry.bindGroup;
+      return { texture, bindGroup: this.bindGroup(texture) };
+    }).bindGroup;
   }
 
   private uploadAtlas(atlas: GlyphAtlas): void {
@@ -180,11 +177,13 @@ class WebGPURenderer implements Renderer {
     }
     pass.end();
     this.device.queue.submit([encoder.finish()]);
+    this.images.endFrame();
   }
 
   destroy(): void {
     this.instances?.destroy();
     this.atlasTexture.destroy();
+    this.images.clear();
     this.uniforms.destroy();
     this.context.unconfigure();
     this.device.destroy();

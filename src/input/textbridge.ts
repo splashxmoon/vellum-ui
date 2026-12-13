@@ -75,6 +75,9 @@ export class TextBridge implements TextBridgeLike {
   attach(client: TextBridgeClient): void {
     this.client = client;
     this.current = client.multiline ? this.area : this.input;
+    if (!client.multiline) this.input.type = client.password ? 'password' : 'text';
+    if (client.maxLength !== undefined && client.maxLength >= 0) this.current.maxLength = client.maxLength;
+    else this.current.removeAttribute('maxlength');
     this.current.value = client.value;
     this.current.setSelectionRange(client.selectionStart, client.selectionEnd);
     this.current.focus({ preventScroll: true });

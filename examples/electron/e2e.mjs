@@ -149,6 +149,19 @@ async function run(backend) {
   check(backend, 'hovering a card lifts it', lift < -3, `translateY=${lift}`);
   await shot('5-hover');
 
+  // ---- context menu (overlay): right-click, arrow + Enter chooses, then it closes ----
+  const rot0 = await js(`__q.byText('Glyph atlas').parent.children[0].style.rotate ?? 0`);
+  await mouse('mouseDown', card.x, card.y, { button: 'right' });
+  await mouse('mouseUp', card.x, card.y, { button: 'right' });
+  await sleep(200);
+  const menuOpen = await js(`(() => { const m = vellum.root.children.at(-1)?.children[0]; return m?.role === 'menu' ? { items: m.children.filter((c) => c.role === 'menuitem').length, x: Math.round(m.abs.x), y: Math.round(m.abs.y) } : null; })()`);
+  check(backend, 'right-click opens a context menu at the pointer', !!menuOpen && menuOpen.items === 3 && Math.abs(menuOpen.x - card.x) <= 2, JSON.stringify(menuOpen));
+  await shot('5b-menu');
+  await key('Down'); await key('Down'); await key('Return'); // Recolour, Spin: choose Spin
+  await sleep(900);
+  const after = await js(`({ open: vellum.root.children.at(-1)?.children[0]?.role === 'menu', rot: __q.byText('Glyph atlas').parent.children[0].style.rotate })`);
+  check(backend, 'keyboard chooses a menu item and the menu closes', !after.open && Math.abs(after.rot - rot0 - 180) < 1, JSON.stringify({ rot0, ...after }));
+
   // ---- accessibility mirror ----
   await sleep(400);
   const a11y = await js(`(() => { const r = vellum.a11y.root; return {

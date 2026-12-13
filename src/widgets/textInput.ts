@@ -20,8 +20,16 @@ export interface TextInputOptions {
   selectOnFocus?: boolean;
   /** Escape restores the value the field had when it gained focus (then blurs). */
   revertOnEscape?: boolean;
+  /** 'password' draws bullets, hides the value from copy and uses the OS's secure input mode. */
+  type?: 'text' | 'password';
+  /** Maximum number of UTF-16 code units the person can type (like the DOM's maxlength). */
+  maxLength?: number;
+  /** A disabled field can't be focused or edited and is drawn dimmed. */
+  disabled?: boolean;
   onChange?: (value: string) => void;
   onSubmit?: (value: string) => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
 }
 
 export interface TextInput {
@@ -29,6 +37,7 @@ export interface TextInput {
   value: string;
   readonly selectionStart: number;
   readonly selectionEnd: number;
+  disabled: boolean;
   focus(): void;
   blur(): void;
   /** Select [start, end). */
@@ -50,16 +59,17 @@ export function textInput(opts: TextInputOptions = {}): TextInput {
   const selection = view({ position: 'absolute', top: 0, bottom: 0, left: 0, width: 0, display: 'none', pointerEvents: 'none', backgroundColor: opts.selectionColor ?? 'rgba(124,140,255,0.35)' });
   const caret = view({ position: 'absolute', top: 0, bottom: 0, left: 0, width: 1.5, display: 'none', pointerEvents: 'none', backgroundColor: opts.caretColor ?? textColor });
   const content = view({ flexDirection: 'row', alignItems: 'center', flexShrink: 0, pointerEvents: 'none' }, [selection, label, caret]);
-  const box = view(
-    {
-      flexDirection: 'row', alignItems: 'center', overflow: 'hidden', cursor: 'text',
-      padding: [8, 10, 8, 10], borderRadius: 8, borderWidth: 1, borderColor: '#2a3042', backgroundColor: '#10131a',
-      ...userStyle,
-    },
-    [content],
-    { tabIndex: 0, role: 'textbox', label: opts.label ?? opts.placeholder },
-  );
+  const baseStyle: Style = {
+    flexDirection: 'row', alignItems: 'center', overflow: 'hidden', cursor: 'text',
+    padding: [8, 10, 8, 10], borderRadius: 8, borderWidth: 1, borderColor: '#2a3042', backgroundColor: '#10131a',
+    ...userStyle,
+  };
+  const box = view(baseStyle, [content], { tabIndex: 0, role: 'textbox', label: opts.label ?? opts.placeholder });
   box.acceptsText = true;
+  const password = opts.type === 'password';
+  /** What is drawn for a character (bullets for passwords). */
+  const shown = (ch: string) => (password ? '\u2022' : ch);
+  let disabled = false;
 
   let value = opts.value ?? '';
   let selStart = value.length, selEnd = value.length;
@@ -75,14 +85,14 @@ export function textInput(opts: TextInputOptions = {}): TextInput {
   const xAt = (i: number) => {
     const m = measurer(), f = font();
     let w = 0;
-    for (const ch of Array.from(value.slice(0, i))) w += m.advance(ch, f);
+    for (const ch of Array.from(value.slice(0, i))) w += m.advance(shown(ch), f);
     return w;
   };
   const indexAt = (x: number): number => {
     const m = measurer(), f = font();
     let pos = 0, idx = 0;
     for (const ch of Array.from(value)) {
-      const a = m.advance(ch, f);
+      const a = m.advance(shown(ch), f);
       if (x < pos + a / 2) return idx;
       pos += a;
       idx += ch.length;
@@ -97,7 +107,7 @@ export function textInput(opts: TextInputOptions = {}): TextInput {
 
   const render = () => {
     const empty = value === '';
-    label.text = empty ? (opts.placeholder ?? '') : value;
+    label.text = empty ? (opts.placeholder ?? '') : password ? '\u2022'.repeat(Array.from(value).length) : value;
     label.setStyle({ color: empty ? (opts.placeholderColor ?? '#6b7280') : textColor });
     if (!box.focused) {
       selection.setStyle({ display: 'none' });
@@ -138,6 +148,8 @@ export function textInput(opts: TextInputOptions = {}): TextInput {
   };
 
   const client: TextBridgeClient = {
+    password,
+    maxLength: opts.maxLength,
     get value() { return value; },
     get selectionStart() { return Math.min(selStart, selEnd); },
     get selectionEnd() { return Math.max(selStart, selEnd); },
@@ -169,6 +181,7 @@ export function textInput(opts: TextInputOptions = {}): TextInput {
   };
 
   const wordAt = (i: number): [number, number] => {
+    if (password) return [0, value.length]; // word boundaries would reveal the password's shape
     let s = i, e = i;
     while (s > 0 && !/\s/.test(value[s - 1])) s--;
     while (e < value.length && !/\s/.test(value[e])) e++;
@@ -176,6 +189,7 @@ export function textInput(opts: TextInputOptions = {}): TextInput {
   };
 
   box.on('pointerdown', (e: UIEvent) => {
+    if (disabled) return;
     const i = indexAt(e.localX - padLeft() + scroll);
     if (e.detail === 2) {
       const [s, end] = wordAt(i);
@@ -207,6 +221,7 @@ export function textInput(opts: TextInputOptions = {}): TextInput {
     if (opts.focusStyle) box.setStyle(opts.focusStyle);
     restartBlink();
     render();
+    opts.onFocus?.();
   });
   box.on('blur', () => {
     bridge?.detach(client);
@@ -214,11 +229,12 @@ export function textInput(opts: TextInputOptions = {}): TextInput {
     if (blink) { clearInterval(blink); blink = null; }
     if (opts.focusStyle) {
       const restore: Record<string, unknown> = {};
-      for (const k in opts.focusStyle) restore[k] = (userStyle as Record<string, unknown>)[k];
+      for (const k in opts.focusStyle) restore[k] = (baseStyle as Record<string, unknown>)[k];
       box.setStyle(restore as Partial<Style>);
     }
     dragging = false;
     render();
+    opts.onBlur?.();
   });
   box.on('keydown', (e: UIEvent) => {
     if (e.key === 'Enter') {
@@ -235,10 +251,20 @@ export function textInput(opts: TextInputOptions = {}): TextInput {
   // Keep the caret in view when the field is resized.
   box.on('resize', () => render());
 
+  const setDisabled = (d: boolean) => {
+    disabled = d;
+    box.tabIndex = d ? undefined : 0;
+    box.setStyle({ opacity: d ? 0.5 : baseStyle.opacity ?? 1, cursor: d ? 'default' : baseStyle.cursor });
+    if (d && box.focused) box.blur();
+  };
+  if (opts.disabled) setDisabled(true);
+
   render();
 
   return {
     node: box,
+    get disabled() { return disabled; },
+    set disabled(d: boolean) { if (d !== disabled) setDisabled(d); },
     get value() { return value; },
     set value(v: string) {
       if (v === value) { render(); return; }

@@ -23,6 +23,8 @@ export interface NodeHost {
   detach?(node: UINode): void;
   /** Hidden native text field used for typing, IME and clipboard while a text input is focused. */
   readonly textBridge?: TextBridgeLike;
+  /** The node with keyboard focus, if any. */
+  readonly focusedNode?: UINode | null;
 }
 
 /** What a text-editing widget needs from the platform text field. */
@@ -38,6 +40,10 @@ export interface TextBridgeLike {
 export interface TextBridgeClient {
   /** Multi-line fields get a native <textarea> (Enter inserts a newline). */
   readonly multiline?: boolean;
+  /** Single-line password field: the native field becomes type=password (secure input, no copy). */
+  readonly password?: boolean;
+  /** Native maxlength for typing. */
+  readonly maxLength?: number;
   readonly value: string;
   readonly selectionStart: number;
   readonly selectionEnd: number;
@@ -60,13 +66,37 @@ let nextId = 1;
  * a fraction lands in it (measured on 70k nodes: first paint 4x slower). -0 === 0 everywhere else.
  */
 const D0 = -0;
-const NO_LINES = Object.freeze([]) as unknown as TextLine[];
-const NO_CLIP = Object.freeze([0, 0, 0, 0]) as unknown as [number, number, number, number];
-const NO_NUMS = Object.freeze([]) as unknown as number[];
-const NO_CHILDREN = Object.freeze([]) as unknown as UINode[];
-const NO_STYLE: Style = Object.freeze({});
+/**
+ * The frozen defaults are compared by identity, so two copies of Vellum on one page (a bundler
+ * pre-bundling one entry point late, npm link, a nested dependency) must share them: one copy
+ * would otherwise write into the other's frozen object. Kept on a global registry slot.
+ */
+interface Shared {
+  copies: number;
+  NO_LINES: TextLine[]; NO_CLIP: [number, number, number, number]; NO_NUMS: number[];
+  NO_CHILDREN: UINode[]; NO_STYLE: Style; NO_RECT: Rect;
+}
+const registry = globalThis as unknown as Record<symbol, Shared | undefined>;
+const SHARED_KEY = Symbol.for('vellum-ui.shared');
+const shared: Shared = registry[SHARED_KEY] ??= {
+  copies: 0,
+  NO_LINES: Object.freeze([]) as unknown as TextLine[],
+  NO_CLIP: Object.freeze([0, 0, 0, 0]) as unknown as [number, number, number, number],
+  NO_NUMS: Object.freeze([]) as unknown as number[],
+  NO_CHILDREN: Object.freeze([]) as unknown as UINode[],
+  NO_STYLE: Object.freeze({}),
+  NO_RECT: Object.freeze({ x: 0, y: 0, width: 0, height: 0 }) as Rect,
+};
+if (++shared.copies === 2) {
+  console.warn('vellum: two copies of vellum-ui are loaded on this page. Dedupe it (e.g. Vite optimizeDeps.include: [\'vellum-ui\', \'vellum-ui/jsx-runtime\'], or resolve.dedupe) so both use one copy.');
+}
+const NO_LINES = shared.NO_LINES;
+const NO_CLIP = shared.NO_CLIP;
+const NO_NUMS = shared.NO_NUMS;
+const NO_CHILDREN = shared.NO_CHILDREN;
+const NO_STYLE = shared.NO_STYLE;
 /** Shared until a node is first painted (most nodes in a long list never are). Never written. */
-export const NO_RECT: Rect = Object.freeze({ x: 0, y: 0, width: 0, height: 0 }) as Rect;
+export const NO_RECT: Rect = shared.NO_RECT;
 
 export class UINode {
   readonly id = nextId++;
@@ -290,6 +320,7 @@ export class UINode {
 
   insertBefore(child: UINode, before: UINode | null): this {
     if (child === this || child.contains(this)) throw new Error('vellum: cannot insert a node into itself');
+    if (before === child) return this; // already in place (DOM semantics)
     child.parent?.removeChild(child);
     if (this.children === NO_CHILDREN) this.children = [];
     const i = before ? this.children.indexOf(before) : -1;
@@ -302,9 +333,11 @@ export class UINode {
   }
 
   removeChild(child: UINode): this {
+    if (child.parent !== this) return this;
+    // Detaching runs blur handlers, which may edit this parent: find the index afterwards.
+    this.root()._host?.detach?.(child);
     const i = this.children.indexOf(child);
     if (i < 0) return this;
-    this.root()._host?.detach?.(child);
     this.children.splice(i, 1);
     child.parent = null;
     this.invalidate(true);
@@ -312,14 +345,21 @@ export class UINode {
   }
 
   /** Replace all children at once (one invalidation). */
-  setChildren(children: UINode[]): this {
-    const keep = new Set(children);
+  setChildren(children: readonly UINode[]): this {
+    // Copy first: `children` may be this node's own array, and blur handlers may edit the tree.
+    const next = children.slice();
+    for (const c of next) {
+      if (c === this || c.contains(this)) throw new Error('vellum: cannot insert a node into itself');
+    }
+    const keep = new Set(next);
     const host = this.root()._host;
-    for (const c of this.children) if (!keep.has(c)) host?.detach?.(c);
+    const old = this.children.slice();
+    for (const c of old) if (!keep.has(c)) host?.detach?.(c);
     for (const c of this.children) c.parent = null;
     if (this.children === NO_CHILDREN) this.children = [];
     this.children.length = 0;
-    for (const c of children) {
+    for (const c of next) {
+      if (c.parent === this) continue; // listed twice
       c.parent?.removeChild(c);
       c.parent = this;
       c._markStyleDirty();
@@ -531,6 +571,11 @@ export interface NodeProps {
   label?: string;
   onClick?: EventHandler;
   onKeyDown?: EventHandler;
+  onPointerDown?: EventHandler;
+  onPointerUp?: EventHandler;
+  onPointerMove?: EventHandler;
+  onPointerEnter?: EventHandler;
+  onPointerLeave?: EventHandler;
 }
 
 function applyProps(n: UINode, props?: NodeProps): UINode {
@@ -544,6 +589,11 @@ function applyProps(n: UINode, props?: NodeProps): UINode {
   if (props.label) n.label = props.label;
   if (props.onClick) n.on('click', props.onClick);
   if (props.onKeyDown) n.on('keydown', props.onKeyDown);
+  if (props.onPointerDown) n.on('pointerdown', props.onPointerDown);
+  if (props.onPointerUp) n.on('pointerup', props.onPointerUp);
+  if (props.onPointerMove) n.on('pointermove', props.onPointerMove);
+  if (props.onPointerEnter) n.on('pointerenter', props.onPointerEnter);
+  if (props.onPointerLeave) n.on('pointerleave', props.onPointerLeave);
   return n;
 }
 

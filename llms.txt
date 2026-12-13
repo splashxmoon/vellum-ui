@@ -2,8 +2,8 @@
 
 > GPU-rendered, retained-mode UI framework for Electron. Draws the whole UI on one canvas with WebGPU (WebGL2 fallback): flexbox layout (with wrap and aspect ratio), text with selection and copy, borders, shadows, gradients, scale/rotate transforms, images, scrolling, animation, keyboard focus, IME text fields, a screen-reader mirror and a devtools inspector. Optional fine-grained signals with a JSX runtime. TypeScript, zero runtime dependencies.
 
-Install: `npm install https://github.com/splashxmoon/vellum-ui/releases/download/v0.2.0/vellum-ui-0.2.0.tgz`.
-Imports: renderer `import { createApp, view, text, image, textInput, textArea, virtualList, virtualGrid, keymap, signal, computed, effect, For, Show, attachInspector } from 'vellum-ui'`; TSX via `"jsxImportSource": "vellum-ui"`; Electron main process `import { enableGpuAcceleration, gpuWindowOptions, showWhenReady } from 'vellum-ui/electron'`.
+Install: `npm install https://github.com/splashxmoon/vellum-ui/releases/download/v0.2.1/vellum-ui-0.2.1.tgz`.
+Imports: renderer `import { createApp, view, text, image, textInput, textArea, virtualList, virtualGrid, openOverlay, menu, contextMenu, tooltip, keymap, signal, computed, effect, For, Show, attachInspector } from 'vellum-ui'`; TSX via `"jsxImportSource": "vellum-ui"`; Electron main process `import { enableGpuAcceleration, gpuWindowOptions, showWhenReady } from 'vellum-ui/electron'` (or `require('vellum-ui/electron')`). Installed types: `node_modules/vellum-ui/dist/index.d.ts`.
 
 ## Docs
 

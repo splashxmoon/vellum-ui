@@ -6,6 +6,7 @@ import { dispatch, InputManager, UIEvent } from './input/events.js';
 import { TextBridge } from './input/textbridge.js';
 import { AccessibilityMirror } from './a11y.js';
 import type { TextMeasurer } from './text/text.js';
+import { isOverlayLayer } from './widgets/overlay.js';
 import { computeLayout } from './layout/flex.js';
 import { buildDrawList, DrawList } from './render/drawlist.js';
 import type { BackendKind, Renderer } from './render/renderer.js';
@@ -152,7 +153,11 @@ export class App implements NodeHost {
   get measurer(): TextMeasurer { return this.atlas; }
 
   /** Move keyboard focus to a node (or clear it). */
+  /** The node with keyboard focus, if any. */
+  get focusedNode(): UINode | null { return this.input.focused; }
+
   focus(node: UINode | null): void {
+    if (node) keyboardOwner = this;
     this.input.focus(node);
   }
 
@@ -172,7 +177,8 @@ export class App implements NodeHost {
 
   /** Replace what is mounted under the root. */
   mount(...nodes: UINode[]): void {
-    this.root.setChildren(nodes);
+    // Open overlays (menus, dialogs, tooltips) stay on top of the new UI.
+    this.root.setChildren([...nodes, ...this.root.children.filter(isOverlayLayer)]);
   }
 
   setBackground(c: ColorInput): void {
@@ -214,8 +220,15 @@ export class App implements NodeHost {
     const t0 = performance.now();
     this.inFrame = true;
 
-    this.animator.tick(now);
+    this.animator.tick(now, this.root);
     resolveStyles(this.root);
+    // A focused node that was hidden (display: 'none' on it or an ancestor) or removed loses
+    // focus, like the DOM, so keys stop reaching something nobody can see.
+    const f = this.input.focused;
+    if (f && !isShown(f, this.root)) {
+      this.input.focus(null);
+      resolveStyles(this.root); // blur handlers may have changed styles
+    }
 
     let didLayout = false;
     // Resize/layout handlers may change styles (e.g. a virtual list adding rows): settle within this frame.
@@ -336,6 +349,7 @@ export class App implements NodeHost {
 
     listen(c, 'pointermove', (e) => this.input.pointerMove({ ...pos(e), button: e.button, shiftKey: e.shiftKey }));
     listen(c, 'pointerdown', (e) => {
+      keyboardOwner = this;
       c.setPointerCapture(e.pointerId);
       this.input.pointerDown({ ...pos(e), button: e.button, shiftKey: e.shiftKey });
     });
@@ -349,7 +363,10 @@ export class App implements NodeHost {
     // Keys reach Vellum unless DOM focus sits in some other element of the page.
     const ours = () => {
       const ae = document.activeElement;
-      return !ae || ae === document.body || ae === c || !!this.textBridge?.owns(ae) || !!this.a11y?.root.contains(ae);
+      // With DOM focus on the page itself, the app last pressed or focused takes the keys (two
+      // apps on one page would otherwise both act on every key).
+      if (!ae || ae === document.body) return keyboardOwner === null || keyboardOwner === this;
+      return ae === c || !!this.textBridge?.owns(ae) || !!this.a11y?.root.contains(ae);
     };
     listen(window, 'keydown', (e) => {
       if (e.isComposing || !ours()) return;
@@ -410,6 +427,9 @@ export class App implements NodeHost {
     // Blur first so widgets release the text bridge and their timers while still mounted.
     this.input.focus(null);
     this.destroyed = true;
+    if (keyboardOwner === this) keyboardOwner = null;
+    this.animator.stopAll();
+    this.frameListeners.clear();
     for (const fn of this.cleanup) fn();
     this.root._host = null;
     this.textBridge?.destroy();
@@ -417,6 +437,15 @@ export class App implements NodeHost {
     this.renderer.destroy();
   }
 }
+
+function isShown(n: UINode, root: UINode): boolean {
+  let x: UINode | null = n;
+  for (; x && x !== root; x = x.parent) if (x.computed.display === 'none') return false;
+  return x === root;
+}
+
+/** The App that last got a pointer press or focus: it owns keys typed while the page body has DOM focus. */
+let keyboardOwner: App | null = null;
 
 /** Shorthand for App.create. */
 export function createApp(canvas: HTMLCanvasElement, opts?: AppOptions): Promise<App> {

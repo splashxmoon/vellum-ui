@@ -15,7 +15,13 @@ export interface TextAreaOptions {
   focusStyle?: Partial<Style>;
   /** Accessible name. */
   label?: string;
+  /** Maximum number of UTF-16 code units the person can type (like the DOM's maxlength). */
+  maxLength?: number;
+  /** A disabled editor can't be focused or edited and is drawn dimmed (it still scrolls). */
+  disabled?: boolean;
   onChange?: (value: string) => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
 }
 
 export interface TextArea {
@@ -23,6 +29,7 @@ export interface TextArea {
   value: string;
   readonly selectionStart: number;
   readonly selectionEnd: number;
+  disabled: boolean;
   focus(): void;
   blur(): void;
   select(start: number, end: number): void;
@@ -45,15 +52,13 @@ export function textArea(opts: TextAreaOptions = {}): TextArea {
   const selLayer = view({ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, pointerEvents: 'none' });
   const caret = view({ position: 'absolute', left: 0, top: 0, width: 1.5, height: 16, display: 'none', pointerEvents: 'none', backgroundColor: opts.caretColor ?? textColor });
   const content = view({ pointerEvents: 'none', flexShrink: 0 }, [selLayer, label, caret]);
-  const box = view(
-    {
-      overflow: 'scroll', cursor: 'text', padding: 10, borderRadius: 8, borderWidth: 1,
-      borderColor: '#2a3042', backgroundColor: '#10131a', ...userStyle,
-    },
-    [content],
-    { tabIndex: 0, role: 'textbox', label: opts.label ?? opts.placeholder },
-  );
+  const baseStyle: Style = {
+    overflow: 'scroll', cursor: 'text', padding: 10, borderRadius: 8, borderWidth: 1,
+    borderColor: '#2a3042', backgroundColor: '#10131a', ...userStyle,
+  };
+  const box = view(baseStyle, [content], { tabIndex: 0, role: 'textbox', label: opts.label ?? opts.placeholder });
   box.acceptsText = true;
+  let disabled = false;
 
   let value = opts.value ?? '';
   let anchor = value.length, focusIdx = value.length;
@@ -219,6 +224,7 @@ export function textArea(opts: TextAreaOptions = {}): TextArea {
 
   const client: TextBridgeClient = {
     multiline: true,
+    maxLength: opts.maxLength,
     caretRect: () => (caret.painted ? { x: caret.abs.x, y: caret.abs.y, h: caret.abs.height } : null),
     get value() { return value; },
     get selectionStart() { return selStart(); },
@@ -301,6 +307,7 @@ export function textArea(opts: TextAreaOptions = {}): TextArea {
     return [s, t];
   };
   box.on('pointerdown', (e: UIEvent) => {
+    if (disabled) return;
     const i = pointIndex(e);
     if (e.detail === 2) {
       const [s, t] = wordAround(i);
@@ -333,6 +340,7 @@ export function textArea(opts: TextAreaOptions = {}): TextArea {
     if (opts.focusStyle) box.setStyle(opts.focusStyle);
     restartBlink();
     renderCaret();
+    opts.onFocus?.();
   });
   box.on('blur', () => {
     bridge?.detach(client);
@@ -340,17 +348,28 @@ export function textArea(opts: TextAreaOptions = {}): TextArea {
     if (blink) { clearInterval(blink); blink = null; }
     if (opts.focusStyle) {
       const restore: Record<string, unknown> = {};
-      for (const k in opts.focusStyle) restore[k] = (userStyle as Record<string, unknown>)[k];
+      for (const k in opts.focusStyle) restore[k] = (baseStyle as Record<string, unknown>)[k];
       box.setStyle(restore as Partial<Style>);
     }
     dragging = false;
     renderCaret();
+    opts.onBlur?.();
   });
+
+  const setDisabled = (d: boolean) => {
+    disabled = d;
+    box.tabIndex = d ? undefined : 0;
+    box.setStyle({ opacity: d ? 0.5 : baseStyle.opacity ?? 1, cursor: d ? 'default' : baseStyle.cursor });
+    if (d && box.focused) box.blur();
+  };
+  if (opts.disabled) setDisabled(true);
 
   renderText();
 
   return {
     node: box,
+    get disabled() { return disabled; },
+    set disabled(d: boolean) { if (d !== disabled) setDisabled(d); },
     get value() { return value; },
     set value(v: string) {
       if (v === value) { renderCaret(); return; } // same text: keep the selection

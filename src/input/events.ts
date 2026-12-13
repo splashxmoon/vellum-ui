@@ -125,6 +125,12 @@ function commonAncestor(a: UINode, b: UINode): UINode | null {
   return null;
 }
 
+/**
+ * Focus scopes per root, innermost last (open modal dialogs): Tab cycles inside the last one.
+ * Kept here, outside the nodes, so a node pays nothing for it.
+ */
+export const focusScopes = new WeakMap<UINode, UINode[]>();
+
 /** Focusable nodes in tree order, skipping hidden subtrees. */
 export function focusOrder(root: UINode): UINode[] {
   const out: UINode[] = [];
@@ -243,7 +249,8 @@ export class InputManager {
     // Only the primary button gets :active styling (and can click).
     this.setPressChain(this.pressButton === 0 ? chain(target) : []);
     const e = dispatch(new UIEvent('pointerdown', target, init));
-    if (!e.defaultPrevented) {
+    // A handler may have removed the target: don't focus or select inside a detached subtree.
+    if (!e.defaultPrevented && this.getRoot().contains(target)) {
       let f: UINode | null = target;
       while (f && f.tabIndex === undefined) f = f.parent;
       this.focus(f);
@@ -395,8 +402,9 @@ export class InputManager {
     if (e.defaultPrevented) return true;
 
     if (init.key === 'Tab' && !init.ctrlKey && !init.metaKey && !init.altKey) {
-      const order = focusOrder(root);
-      if (order.length === 0) return false;
+      const scopes = focusScopes.get(root);
+      const order = focusOrder(scopes?.length ? scopes[scopes.length - 1] : root);
+      if (order.length === 0) return scopes?.length ? true : false;
       const i = this.focusedNode ? order.indexOf(this.focusedNode) : -1;
       const next = init.shiftKey
         ? order[i <= 0 ? order.length - 1 : i - 1]
@@ -474,13 +482,18 @@ export class InputManager {
         dispatch(new UIEvent('pointerleave', n, init), false);
       }
     }
+    const root = this.getRoot();
+    let detached = false;
     for (let i = next.length - 1; i >= 0; i--) {
       const n = next[i];
+      // An enter handler further up may have removed this node from the tree.
+      if (!root.contains(n)) { detached = true; continue; }
       if (!prevSet.has(n)) {
         n._setInteractionState(true, n.pressed);
         dispatch(new UIEvent('pointerenter', n, init), false);
       }
     }
+    if (detached) this.hoverChain = this.hoverChain.filter((n) => root.contains(n));
   }
 
   private setPressChain(next: UINode[]): void {

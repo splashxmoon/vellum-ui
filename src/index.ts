@@ -16,6 +16,7 @@ export { textInput, type TextInput, type TextInputOptions } from './widgets/text
 export { textArea, type TextArea, type TextAreaOptions } from './widgets/textArea.js';
 export { Animator, easings, type AnimateOptions, type TweenOptions, type SpringOptions, type Easing, type AnimatableStyle } from './anim/animator.js';
 export { virtualGrid, type VirtualGrid, type VirtualGridOptions, type GridPosition } from './widgets/virtualGrid.js';
+export { openOverlay, tooltip, menu, contextMenu, isOverlayLayer, type Overlay, type OverlayOptions, type Placement, type TooltipOptions, type MenuItem, type MenuOptions } from './widgets/overlay.js';
 export { signal, computed, effect, onCleanup, batch, untrack, createRoot, getOwner, runWithOwner, type Signal, type Accessor, type SignalOptions, type EqualsFn, type Owner } from './reactive/signal.js';
 export { bindText, bindStyle, bindProp, applyStyle, reconcileChildren, For, Index, Show, type MaybeAccessor, type ReactiveStyle, type StyleInput, type ContainerProps, type ForProps, type IndexProps, type ShowProps } from './reactive/bind.js';
 export { attachInspector, describeNode, boxModel, pathOf, parseHotkey, matchesHotkey, FrameHistory, HUD_FRAMES, type Inspector, type InspectorOptions, type InspectorHost, type BoxModel, type Hotkey, type KeyLike } from './devtools/inspector.js';

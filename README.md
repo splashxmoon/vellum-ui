@@ -1,6 +1,6 @@
 # Vellum
 
-**GPU-rendered UI for Electron.** Vellum draws your whole interface on one `<canvas>` with WebGPU (falling back to WebGL2): flexbox layout, text, rounded corners, borders, shadows, images, scrolling, animation, keyboard focus and screen-reader support, in about 28 KB gzipped (a whole app, measured) with zero runtime dependencies.
+**GPU-rendered UI for Electron.** Vellum draws your whole interface on one `<canvas>` with WebGPU (falling back to WebGL2): flexbox layout, text, rounded corners, borders, shadows, images, scrolling, animation, keyboard focus and screen-reader support, in about 29 KB gzipped (a whole app, measured) with zero runtime dependencies.
 
 It is for the parts of an Electron app where the DOM gets in the way: dashboards that animate hundreds of things at once, huge lists, live data, anything where you want every frame to cost a millisecond or two.
 
@@ -20,13 +20,13 @@ app.mount(
 ```
 
 - **Fast:** one draw call for most screens. Each frame only touches what changed and what is on screen. When nothing moves, it renders nothing (0 frames, 0 CPU).
-- **Light:** about 28 KB gzipped for a whole app, no dependencies, and an idle app costs nothing.
+- **Light:** about 29 KB gzipped for a whole app, no dependencies, and an idle app costs nothing.
 - **Smooth:** animations of position, opacity and colour skip layout entirely (about 0.2–0.3 ms of CPU per frame). Springs and tweens are built in.
 - **Expressive:** GPU scale and rotate on any subtree, linear and radial gradients, flexbox with wrapping, gaps and aspect ratio, and selectable, copyable text. Transforms and gradients still batch into the same single draw call.
 - **Two ways to write UI:** build and mutate nodes directly, or write **TSX with fine-grained signals** (Solid-style: components run once and only the bound values update, with no virtual DOM).
 - **Scales:** `virtualList` for 100k+ rows, `virtualGrid` for a billion cells, and about 1 KB of JS heap per node when you don't virtualize.
-- **Real app plumbing:** hit testing, hover/press/focus styles, Tab order and focus rings, keyboard shortcuts, wheel and scrollbar scrolling, and native IME/clipboard/undo text fields. An invisible DOM mirror lets screen readers see named buttons, text and fields. A built-in **inspector** (Cmd/Ctrl+Shift+I) shows the box model, computed styles and a frame-time HUD.
-- **Tested:** about 170 unit tests, including randomized checks that incremental layout, culling, transforms and reactivity all match a from-scratch build. End-to-end suites drive real Electron windows with OS input on both backends.
+- **Real app plumbing:** hit testing, hover/press/focus styles, Tab order and focus rings, keyboard shortcuts, wheel and scrollbar scrolling, native IME/clipboard/undo text fields (including password fields), and **overlays**: popovers, modal dialogs with focus trapping, tooltips and keyboard-driven context menus. An invisible DOM mirror lets screen readers see named buttons, text and fields. A built-in **inspector** (Cmd/Ctrl+Shift+I) shows the box model, computed styles and a frame-time HUD.
+- **Tested:** about 200 unit tests, including randomized checks that incremental layout, culling, transforms and reactivity all match a from-scratch build. End-to-end suites drive real Electron windows with OS input on both backends.
 
 ---
 
@@ -89,12 +89,12 @@ Rule of thumb: use Vellum where things **move** (animation, live data, large vir
 
 ## Install
 
-Vellum needs **Electron 30+** (or any Chromium-based page with WebGPU or WebGL2) and a bundler that understands ES modules, such as [Vite](https://vite.dev).
+Vellum needs **Electron 30+** (or any Chromium-based page with WebGPU or WebGL2) and a bundler that understands ES modules, such as [Vite](https://vite.dev). The renderer code is ES modules; the main-process helpers (`vellum-ui/electron`) load with either `import` or `require()`, so a CommonJS main process works too.
 
 **From the prebuilt release (fastest, nothing to compile):**
 
 ```sh
-npm install https://github.com/splashxmoon/vellum-ui/releases/download/v0.2.0/vellum-ui-0.2.0.tgz
+npm install https://github.com/splashxmoon/vellum-ui/releases/download/v0.2.1/vellum-ui-0.2.1.tgz
 ```
 
 **From source** (to hack on Vellum or run the demos):
@@ -114,11 +114,11 @@ npm run build        # dist/ (to link into your app: npm install ../vellum-ui)
 ```sh
 mkdir my-app && cd my-app
 npm init -y
-npm install https://github.com/splashxmoon/vellum-ui/releases/download/v0.2.0/vellum-ui-0.2.0.tgz
+npm install https://github.com/splashxmoon/vellum-ui/releases/download/v0.2.1/vellum-ui-0.2.1.tgz
 npm install -D electron vite typescript
 ```
 
-**`package.json`** (add these fields):
+**`package.json`** (set these fields; `npm init -y` writes `"type": "commonjs"`, so change it to `"module"`):
 
 ```json
 {
@@ -169,6 +169,27 @@ app.on('window-all-closed', () => app.quit());
   </body>
 </html>
 ```
+
+**`tsconfig.json`**, for type checking (Vite itself only strips types):
+
+```json
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "jsxImportSource": "vellum-ui"
+  },
+  "include": ["src"]
+}
+```
+
+The last two lines are only needed for TSX (see [Reactivity and JSX](#reactivity-and-jsx-optional)). Check types with `npx tsc`.
 
 **`src/main.ts`**, the UI:
 
@@ -221,6 +242,11 @@ npm start
 
 For live reload while you work, run `npm run dev` in one terminal and `VITE_DEV_URL=http://localhost:5173 npx electron .` in another.
 
+Images and other static files go in Vite's `public/` folder (`public/logo.png` is `image('logo.png')`).
+
+> [!NOTE]
+> Vellum must be loaded **once** per page. If you see the console warning "two copies of vellum-ui are loaded", your bundler is serving two copies (Vite can do this when it discovers `vellum-ui/jsx-runtime` after startup, as can `npm link`). Add `optimizeDeps: { include: ['vellum-ui', 'vellum-ui/jsx-runtime'] }` and `resolve: { dedupe: ['vellum-ui'] }` to `vite.config.ts`.
+
 ---
 
 ## Guide
@@ -235,7 +261,7 @@ Everything is a tree of three node kinds, made with factory functions:
 | `text(content, style?, props?)` | a text run that wraps to its width |
 | `image(srcOrBitmap, style?, props?)` | an image (URL string, `ImageBitmap` or canvas) |
 
-`props` holds `{ name, hover, active, focus, tabIndex, role, label, onClick, onKeyDown }`.
+`props` holds `{ name, hover, active, focus, tabIndex, role, label, onClick, onKeyDown, onPointerDown, onPointerUp, onPointerMove, onPointerEnter, onPointerLeave }`. Any event can also be handled with `node.on(type, fn)`.
 
 Nodes are retained: keep references and mutate them. Vellum redraws only on change.
 
@@ -382,8 +408,35 @@ grid.scrollToCell(999_999, 999); grid.refreshCell(r, c); grid.positionOf(eventTa
 
 ```ts
 const search = textInput({ placeholder: 'Search…', label: 'Search', onChange: (v) => filter(v) });
-const notes = textArea({ value: '', style: { flexGrow: 1 }, onChange: save });
+const pass = textInput({ type: 'password', label: 'Password', maxLength: 64, onSubmit: login });
+const notes = textArea({ value: '', style: { flexGrow: 1 }, onChange: save, onBlur: flush });
+search.disabled = true; // dimmed, skipped by Tab, can't be edited
 ```
+
+Both take `value`, `placeholder`, `label`, `style`, `focusStyle`, `maxLength`, `disabled`, `onChange`, `onFocus` and `onBlur`. `textInput` adds `type: 'password'` (bullets, the OS's secure input, no copy), `selectOnFocus`, `revertOnEscape` and `onSubmit`.
+
+### Overlays: popovers, dialogs, menus and tooltips
+
+Overlays are drawn above everything else on the same canvas, in the same draw call. They stack (the newest is on top), close on Escape and on a press outside, and give focus back to where it was when they close.
+
+```ts
+import { openOverlay, menu, contextMenu, tooltip } from 'vellum-ui';
+
+// A popover under a button (flips above it when there is no room below).
+const pop = openOverlay(app.root, view({ padding: 12, backgroundColor: '#161a24', borderRadius: 8 }, [text('Hi')]), { anchor: button });
+pop.close();
+
+// A modal dialog: dimmed backdrop, Tab stays inside, first field focused, role 'dialog'.
+const dialog = openOverlay(app.root, confirmBox, { modal: true, label: 'Delete note?' });
+
+// Menus: Up/Down/Home/End, Enter to choose, Escape to close.
+menu(app.root, [{ label: 'Rename', onSelect: rename }, 'separator', { label: 'Delete', shortcut: '⌫', onSelect: del }], { anchor: moreButton });
+contextMenu(row, (e) => [{ label: 'Copy', onSelect: copy }, { label: 'Paste', disabled: !canPaste, onSelect: paste }]); // right-click or Shift+F10
+
+tooltip(saveButton, 'Save (⌘S)'); // after 500 ms of hover
+```
+
+`app.mount()` keeps open overlays on top of the new UI.
 
 ### Focus, keyboard and accessibility
 
@@ -424,7 +477,7 @@ app.mount(...nodes);   app.root;   app.backend;   app.stats;   // { fps, frameMs
 app.requestFrame();    app.setBackground(c);   app.destroy();
 ```
 
-The full typed API is exported from `vellum-ui` (see [`src/index.ts`](src/index.ts)).
+The full typed API is exported from `vellum-ui`: the installed package's types are in `node_modules/vellum-ui/dist/index.d.ts`, and the source is [`src/index.ts`](src/index.ts).
 
 ---
 
@@ -454,6 +507,10 @@ Vellum is young (v0.2). Things it does **not** do yet:
 - Rich text: mixed styles within one text node, inline links, bidirectional text and complex-script shaping (Arabic, Indic). It has no kerning, so text is a little wider than the DOM's.
 - Gradients with more than two stops, filters, blur-behind, skew and 3D transforms.
 - A11y is a mirror of roles, names and focus, not a full accessibility tree with every ARIA state.
+- Drag and drop (inside the app or files from the OS), and ready-made checkbox, select and slider widgets. Build them from `view` and pointer events for now.
+- Per-side borders and `zIndex` (draw order is tree order; overlays cover the "on top" cases).
+- Changing text inside a huge **non-virtualized** list re-flows that list (about 7 ms for 10,000 rows). Use `virtualList` for long lists, where it costs about 0.3 ms.
+- A frame that has to rasterize thousands of new glyphs at once (the glyph atlas filling up with very varied text, such as CJK) can take 30–60 ms.
 
 ## Use with AI coding agents
 
@@ -488,6 +545,7 @@ npm run bench        # Vellum vs DOM benchmark → bench/results/latest.json
 | `examples/compare`, `examples/baseline` | the same dashboard in Vellum and in plain DOM |
 | `examples/electron` | Electron launchers and end-to-end tests |
 | `bench/` | the benchmark suite |
+| `scripts/` | build helpers (the CommonJS copy of the Electron helpers) |
 
 ## License
 

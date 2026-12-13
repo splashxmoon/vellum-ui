@@ -1,4 +1,4 @@
-import { attachInspector, createApp, image, text, textInput, view, virtualList, type App, type UINode, type Style } from '../../src/index.js';
+import { attachInspector, contextMenu, createApp, image, text, textInput, tooltip, view, virtualList, type App, type UINode, type Style } from '../../src/index.js';
 
 const C = {
   bg: '#0b0d12',
@@ -183,6 +183,13 @@ function springCards(app: App): { node: UINode; shuffle: () => void } {
     );
     card.on('pointerenter', () => app.animate(card, { translateY: -4, scale: 1.03, shadowBlur: 22, shadowOffsetY: 10, borderColor: '#3a4260' }, { spring: { stiffness: 320, damping: 22 } }));
     card.on('pointerleave', () => app.animate(card, { translateY: 0, scale: 1, shadowBlur: 6, shadowOffsetY: 2, borderColor: C.line }, { spring: { stiffness: 320, damping: 26 } }));
+    // Right-click (or Shift+F10): a menu drawn on the GPU like everything else.
+    contextMenu(card, [
+      { label: 'Recolour swatch', shortcut: 'R', onSelect: () => app.animate(swatch, { backgroundColor: palette[(palette.indexOf(String(swatch.style.backgroundColor)) + 1) % palette.length] }, { duration: 300 }) },
+      { label: 'Spin swatch', onSelect: () => app.animate(swatch, { rotate: (swatch.style.rotate ?? 0) + 180 }, { spring: { stiffness: 180, damping: 14 } }) },
+      'separator',
+      { label: 'Delete card', disabled: true, onSelect: () => {} },
+    ], { label: `${title} actions` });
     return card;
   });
   const shuffle = () => {
@@ -192,7 +199,7 @@ function springCards(app: App): { node: UINode; shuffle: () => void } {
     });
   };
   const node = view({ ...panel, flexGrow: 2, flexBasis: 0 }, [
-    label('HOVER A CARD · SPRING PHYSICS'),
+    label('HOVER A CARD · SPRING PHYSICS · RIGHT-CLICK FOR A MENU'),
     view({ flexDirection: 'row', gap: 10, flexGrow: 1 }, cards),
   ]);
   return { node, shuffle };
@@ -296,6 +303,7 @@ async function main() {
     eqOn = eq.toggle();
     (eqButton.children[0] as UINode).text = eqOn ? 'Stop bars' : 'Animate bars';
   }, true);
+  tooltip(eqButton, () => (eqOn ? 'Stop the equalizer' : 'Animate 24 bars on the GPU, no layout per frame'));
 
   const main = view({ flexGrow: 1, flexBasis: 0, padding: 24, gap: 16 }, [
     view({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, [
@@ -303,7 +311,7 @@ async function main() {
         text('Renderer overview', { color: C.text, fontSize: 22, fontWeight: 700 }),
         text('Every pixel on this screen is drawn by one instanced GPU pipeline. Select this text and copy it; press Cmd/Ctrl+Shift+I to inspect.', { color: C.muted, fontSize: 13, userSelect: 'text' }),
       ]),
-      view({ flexDirection: 'row', gap: 8 }, [button('Shuffle colours', cards.shuffle), eqButton]),
+      view({ flexDirection: 'row', gap: 8, flexShrink: 0 }, [button('Shuffle colours', cards.shuffle), eqButton]),
     ]),
     view({ flexDirection: 'row', gap: 12 }, stats.map((s) => s.node)),
     view({ flexDirection: 'row', gap: 16, minHeight: 220 }, [eq.node, cards.node]),

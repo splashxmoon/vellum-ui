@@ -125,6 +125,8 @@ export function fontSizeOf(font: string): number {
   if (v === undefined) {
     const m = /(\d+(?:\.\d+)?)px/.exec(font);
     v = m ? parseFloat(m[1]) : 14;
+    // Animated font sizes would otherwise grow this without bound.
+    if (fontSizes.size >= 1024) fontSizes.clear();
     fontSizes.set(font, v);
   }
   return v;

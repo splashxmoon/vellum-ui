@@ -79,7 +79,11 @@ export class GlyphAtlas implements GlyphProvider {
   advance(ch: string, font: string): number {
     // Two-level map: no string building per character on the hot path.
     let perFont = this.advances.get(font);
-    if (!perFont) this.advances.set(font, (perFont = new Map()));
+    if (!perFont) {
+      // Animating fontSize makes a new font string per frame: keep the per-font tables bounded.
+      if (this.advances.size >= 256) this.advances.clear();
+      this.advances.set(font, (perFont = new Map()));
+    }
     let a = perFont.get(ch);
     if (a === undefined) {
       if (this.ctxFont !== font) { this.ctx.font = font; this.ctxFont = font; }
@@ -99,6 +103,7 @@ export class GlyphAtlas implements GlyphProvider {
         ascent: t.fontBoundingBoxAscent ?? fontSize * 0.8,
         descent: t.fontBoundingBoxDescent ?? fontSize * 0.2,
       };
+      if (this.fontMetricsCache.size >= 256) this.fontMetricsCache.clear();
       this.fontMetricsCache.set(font, m);
     }
     return m;

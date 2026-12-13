@@ -1,4 +1,4 @@
-import { paintCache, type UINode } from '../core/node.js';
+import type { UINode } from '../core/node.js';
 import { DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, edges, fontString, type Length, type Style } from '../core/style.js';
 import { breakLines, type TextMeasurer } from '../text/text.js';
 
@@ -32,10 +32,7 @@ export function computeLayout(root: UINode, width: number, height: number, measu
   const s = root.computed;
   const fw = s.width === undefined || s.width === 'auto' ? width : undefined;
   const fh = s.height === undefined || s.height === 'auto' ? height : undefined;
-  const before = root._layoutDirty ? '' : root._finalKey.join();
   pass.run(root, fw, fh, width, height, width, height, true);
-  // Anything that could have moved invalidates the draw list's cached subtree bounds.
-  if (before === '' || before !== root._finalKey.join()) paintCache.inkEpoch++;
   return { resized: pass.resized, laidOut: pass.laidOut };
 }
 
@@ -160,6 +157,10 @@ class LayoutPass {
 
   private compute(node: UINode, fw: number | undefined, fh: number | undefined, aw: number, ah: number, pw: number, ph: number, final: boolean): Size {
     const s = node.computed;
+    // Re-laid out for real: this subtree's drawn extent may have changed. Its ancestors re-run too
+    // (a dirty node dirties its ancestors; changed inputs come from a parent that re-ran), so the
+    // draw list's cached bounds go stale exactly along the paths that changed, and nowhere else.
+    if (final) node._inkDirty = true;
     if (s.display === 'none') {
       if (final) { node.layout.width = node.layout.height = 0; node.textLines = node.textLines.length ? [] : node.textLines; }
       return { w: 0, h: 0 };
@@ -171,8 +172,10 @@ class LayoutPass {
 
     let w = fw ?? resolveLen(s.width, pw);
     let h = fh ?? resolveLen(s.height, ph);
-    if (fw === undefined && w !== undefined) w = clamp(w, s.minWidth, s.maxWidth);
-    if (fh === undefined && h !== undefined) h = clamp(h, s.minHeight, s.maxHeight);
+    // A node's own min/max win even over a size its parent forces (stretch, flexBasis), and a
+    // border box never gets smaller than its padding and border (as in CSS and Yoga).
+    if (w !== undefined) w = Math.max(padH, clamp(w, s.minWidth, s.maxWidth));
+    if (h !== undefined) h = Math.max(padV, clamp(h, s.minHeight, s.maxHeight));
     // aspectRatio derives the auto dimension from the definite one (then clamps it by its own min/max).
     const ar = s.aspectRatio;
     if (ar !== undefined && ar > 0 && ar < Infinity && (w === undefined) !== (h === undefined)) {

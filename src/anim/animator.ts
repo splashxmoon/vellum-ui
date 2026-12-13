@@ -51,7 +51,18 @@ interface Track {
   easing: Easing;
   spring: { stiffness: number; damping: number; mass: number } | null;
   lastTime: number;
+  /** The style value this track last wrote: anything else there means someone set it directly. */
+  written: unknown;
   resolve: (finished: boolean) => void;
+}
+
+/** What a node currently shows for a key it may not set itself (inherited, or sized by layout). */
+function currentValue(node: UINode, key: keyof Style): unknown {
+  const own = node.style[key];
+  if (own !== undefined) return own;
+  if (key === 'width' && node.layout.width > 0) return node.layout.width;
+  if (key === 'height' && node.layout.height > 0) return node.layout.height;
+  return node.computed[key];
 }
 
 function toVector(key: keyof Style, v: unknown, color: boolean): number[] | null {
@@ -92,8 +103,10 @@ export class Animator {
       const color = COLOR_KEYS.has(key);
       const target = toVector(key, (to as Style)[key], color);
       const prev = byKey?.get(key);
-      const from = prev ? prev.value : toVector(key, node.style[key], color);
+      const from = prev ? prev.value : toVector(key, currentValue(node, key), color);
       if (!target || !from || from.length !== target.length) {
+        // Not interpolable ('auto', percentages): set it now, and stop any tween on that key.
+        if (prev) { prev.resolve(false); byKey!.delete(key); }
         (immediate as Record<string, unknown>)[key] = (to as Style)[key];
         continue;
       }
@@ -116,9 +129,11 @@ export class Animator {
         byKey!.set(key, {
           key, color, from: [...from], to: target, value: [...from], velocity, span,
           start: now, delay: opts.delay ?? 0, duration, easing, spring, lastTime: now, resolve,
+          written: prev ? prev.written : node.style[key],
         });
       }));
     }
+    if (byKey && byKey.size === 0) this.tracks.delete(node);
     if (Object.keys(immediate).length) node.setStyle(immediate);
     return Promise.all(promises).then((r) => r.every(Boolean));
   }
@@ -133,16 +148,35 @@ export class Animator {
     if (byKey.size === 0) this.tracks.delete(node);
   }
 
-  /** Advance every animation to `now` (ms). Returns true while anything is still running. */
-  tick(now: number): boolean {
+  /** Stop everything (e.g. the App is being destroyed): every pending promise resolves false. */
+  stopAll(): void {
+    for (const byKey of this.tracks.values()) for (const t of byKey.values()) t.resolve(false);
+    this.tracks.clear();
+  }
+
+  /**
+   * Advance every animation to `now` (ms). Returns true while anything is still running. With
+   * `root`, animations on nodes no longer under it (unmounted) stop and resolve false, so a
+   * removed subtree is neither kept alive nor kept rendering.
+   */
+  tick(now: number, root?: UINode): boolean {
     for (const [node, byKey] of this.tracks) {
+      if (root && node.root() !== root) {
+        for (const t of byKey.values()) t.resolve(false);
+        this.tracks.delete(node);
+        continue;
+      }
       const patch: Record<string, unknown> = {};
+      let any = false;
       for (const [key, t] of byKey) {
+        // setStyle() on an animating key wins: the animation on that key is interrupted.
+        if (node.style[key] !== t.written) { byKey.delete(key); t.resolve(false); continue; }
         const done = t.spring ? stepSpring(t, now) : stepTween(t, now);
-        patch[key] = fromVector(t, t.value);
+        t.written = patch[key] = fromVector(t, t.value);
+        any = true;
         if (done) { byKey.delete(key); t.resolve(true); }
       }
-      node.setStyle(patch as Partial<Style>);
+      if (any) node.setStyle(patch as Partial<Style>);
       if (byKey.size === 0) this.tracks.delete(node);
     }
     return this.active;

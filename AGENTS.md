@@ -27,10 +27,10 @@ async function main() {
   const app = await createApp(canvas, { background: '#0b0d12', rootStyle: { padding: 16, gap: 12 } });
   app.mount(view({ gap: 8 }, [text('Hello', { color: '#fff', fontSize: 20 })]));
 }
-main(); // avoid top-level await: Vite's default build target rejects it
+main(); // top-level await also works with Vite's default build target
 ```
 
-Main process: `enableGpuAcceleration(app)` before ready, then `new BrowserWindow(gpuWindowOptions({...}))` and `showWhenReady(win)`. All three come from `vellum-ui/electron`.
+Main process: `enableGpuAcceleration(app)` before ready, then `new BrowserWindow(gpuWindowOptions({...}))` and `showWhenReady(win)`. All three come from `vellum-ui/electron`, which works with `import` and with `require()` (CommonJS main).
 
 ### Recipes
 
@@ -67,9 +67,10 @@ list.indexOf(rowNode); // which data index a recycled row shows (use in event ha
 const q = textInput({ placeholder: 'Search', label: 'Search', selectOnFocus: true, revertOnEscape: true,
   onChange: (v) => filter(v), onSubmit: (v) => run(v) });
 const body = textArea({ value: note.body, label: 'Body', style: { flexGrow: 1, flexBasis: 0 }, onChange: (v) => (note.body = v) });
-q.value = 'x'; q.focus(); q.select(0, 1);
+const pw = textInput({ type: 'password', label: 'Password', maxLength: 64, onSubmit: login });
+q.value = 'x'; q.focus(); q.select(0, 1); q.disabled = true;
 ```
-Both use a hidden native element, so IME, clipboard, undo and OS shortcuts work. Don't build your own text editing from key events.
+Both use a hidden native element, so IME, clipboard, undo and OS shortcuts work. Don't build your own text editing from key events. Both also take `maxLength`, `disabled`, `focusStyle`, `onFocus` and `onBlur`.
 
 **Shortcuts**: `app.root.on('keydown', keymap({ 'Mod+N': newNote, 'Mod+Shift+F': find, 'Escape': close }))`. `Mod` is Cmd on macOS and Ctrl elsewhere.
 
@@ -117,6 +118,16 @@ createRoot(() => app.mount(ui));
 ```
 Components run once. Pass **functions** for anything dynamic (`{count}`, `style={{ x: () => ... }}`). A plain value is read once and never updates. Without JSX, use `bindText(node, fn)`, `bindStyle(node, fn)` and `bindProp(node, key, fn)`.
 
+**Overlays** (popovers, dialogs, menus, tooltips: drawn on top, same canvas)
+```ts
+const pop = openOverlay(app.root, content, { anchor: btn, placement: 'bottom-start' }); pop.close();
+openOverlay(app.root, dialogBox, { modal: true, label: 'Confirm' });      // backdrop, Tab trapped, Escape/outside press closes
+menu(app.root, [{ label: 'Rename', onSelect: rename }, 'separator', { label: 'Delete', onSelect: del, disabled: true }], { anchor: btn });
+contextMenu(row, [{ label: 'Copy', shortcut: '⌘C', onSelect: copy }]);  // right-click or Shift+F10
+tooltip(btn, 'Save (⌘S)');
+```
+Overlays stack, restore focus when they close, and survive `app.mount()`.
+
 **Debugging**: `attachInspector(app)` gives Mod+Shift+I box-model highlighting, a computed-style panel and a frame-time HUD.
 
 **Images**: `image('assets/logo.png', { width: 32, height: 32, borderRadius: 6 })`. Under a strict CSP, image URLs must be same-origin.
@@ -136,7 +147,11 @@ Components run once. Pass **functions** for anything dynamic (`{count}`, `style=
 - **An auto-height column wraps only with `maxHeight`.** For a wrapping gallery, use a row with `flexWrap: 'wrap'`.
 - **A style object you pass to `view()`/`text()` belongs to the node.** Change it with `setStyle(...)`, not by mutating the object: in-place edits are not seen.
 - **Never mutate `node.computed`, `node.children` or layout cache arrays.** They may be shared or frozen between nodes. Use `setStyle` and the tree methods.
-- **Not supported:** CSS grid, mixed-style text runs, gradients with more than two stops, skew/3D, filters. Use a nested `view` or plain DOM for those.
+- **`setStyle` on a key that is animating interrupts that animation** (its promise resolves `false`); the value you set wins. Animations start from what the node shows, including inherited colours and laid-out sizes.
+- **Min/max sizes always win:** `maxWidth` caps a stretched child too (a centred content column is `{ maxWidth: 720, alignSelf: 'center' }` or just `maxWidth` under a stretching parent).
+- **One copy per page:** the console warning "two copies of vellum-ui are loaded" means the bundler serves two copies (Vite discovering `vellum-ui/jsx-runtime` late, `npm link`). Fix with Vite `optimizeDeps.include: ['vellum-ui', 'vellum-ui/jsx-runtime']` and `resolve.dedupe: ['vellum-ui']`.
+- **Static files** (images) go in Vite's `public/` folder: `public/logo.png` loads as `image('logo.png')`.
+- **Not supported:** drag and drop helpers, checkbox/select widgets, per-side borders, `zIndex` (draw order is tree order), CSS grid, mixed-style text runs, gradients with more than two stops, skew/3D, filters. Use a nested `view` or plain DOM for those.
 
 ### Testing an app
 
@@ -161,9 +176,9 @@ For end-to-end tests in Electron, expose the app (`window.app = app`) and read `
 | `npm test` / `npm run typecheck` | the two halves |
 | `npm run build` | `tsc` → `dist/` |
 | `npm run dev` | demo in the browser at `http://localhost:5199` |
-| `npm run e2e` | demo driven in real Electron on WebGPU and WebGL2 (20 checks each) |
+| `npm run e2e` | demo driven in real Electron on WebGPU and WebGL2 (22 checks each) |
 | `npm run e2e:notes` | notes example app driven in Electron (13 checks) |
-| `npm run e2e:showcase` | TSX showcase driven in Electron (18 checks: springs, todos, selection + copy, grid) |
+| `npm run e2e:showcase` | TSX showcase driven in Electron (17 checks: springs, todos, selection + copy, grid) |
 | `VELLUM_E2E_BACKENDS=webgl2 npm run e2e` | one backend only (on some macOS sandboxes the second Electron child can't start) |
 | `npm run bench` | Vellum vs DOM benchmark (about 15–20 min); writes `bench/results/latest.json` |
 
@@ -183,13 +198,13 @@ Use npm only. Never add another lockfile.
 | `src/render/webgpu.ts`, `src/render/webgl2.ts` | the two backends |
 | `src/input/events.ts` | hit testing, pointer/keyboard/focus, scrolling, `keymap` |
 | `src/input/textbridge.ts` | hidden native input/textarea for IME and clipboard |
-| `src/widgets/*` | `virtualList`, `virtualGrid`, `textInput`, `textArea` |
+| `src/widgets/*` | `virtualList`, `virtualGrid`, `textInput`, `textArea`, `overlay` (`openOverlay`, `menu`, `contextMenu`, `tooltip`) |
 | `src/text/selection.ts` | `TextSelection`: caret hit-testing, word/node selection, copy text |
 | `src/reactive/*`, `src/jsx-runtime.ts` | signals, effects, ownership, `For`/`Index`/`Show`, the JSX runtime |
 | `src/devtools/inspector.ts` | `attachInspector` overlay and HUD |
 | `src/a11y.ts` | invisible DOM mirror for screen readers |
 | `src/app.ts` | `createApp`, the frame loop, context-loss recovery |
-| `src/electron/main.ts` | main-process helpers (no renderer code) |
+| `src/electron/main.ts` | main-process helpers (no renderer code, no imports: `scripts/electron-cjs.mjs` turns the build into `main.cjs` for `require()`) |
 
 ### Invariants: keep these true
 
@@ -199,7 +214,7 @@ Use npm only. Never add another lockfile.
 4. **Incremental equals fresh.** `tests/fuzz.test.ts` (layout) and `tests/culling.test.ts` (draw list, painted flags, hit testing, style resolution) compare incremental results against a from-scratch build over hundreds of random mutations. If you touch caching, these must stay green; extend them for new cached state.
 5. **Idle means zero frames.** `App.frame` returns immediately on a keep-alive tick with nothing dirty. The e2e suite asserts "0 frames in 1.5 s".
 6. **Geometry fields start as doubles.** `UINode` initializes geometry fields to `-0` (`D0`), not `0`. Fields that start as small integers and later hold fractions make V8 migrate every node's shape, which measured about 4× slower on a first paint of 70k nodes. Keep that for new numeric fields that will hold fractions. (Making them "tagged" instead saves memory but brought the slow first paint back: measured and reverted.)
-7. **Per-node memory is a feature.** A 70k-node tree costs about 1.1 KB per node, and new fields cost 70k × their size. Prefer shared frozen defaults (`NO_CHILDREN`, `NO_STYLE`, `NO_NUMS`, `NO_RECT`) with copy-on-write, or lazily allocated objects. Layout cache arrays are interned and immutable (replace, never `push` or `length = 0`). `computed` may be the node's own style object or a shared inherited subset, so it is read-only.
+7. **Per-node memory is a feature.** A 70k-node tree costs about 1.1–1.4 KB per node (depending on how many are text), and new fields cost 70k × their size. Prefer shared frozen defaults (`NO_CHILDREN`, `NO_STYLE`, `NO_NUMS`, `NO_RECT`) with copy-on-write, or lazily allocated objects. Layout cache arrays are interned and immutable (replace, never `push` or `length = 0`). `computed` may be the node's own style object or a shared inherited subset, so it is read-only.
 8. **Transforms everywhere.** Anything that maps screen points to nodes goes through `toLayout(node, x, y)` (events.ts). Anything that culls compares screen-space clips against `boundsOf(transform, rect)`. `node.abs` is in untransformed layout space.
 
 ### Testing conventions

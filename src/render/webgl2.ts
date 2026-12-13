@@ -2,7 +2,7 @@ import type { ImageSource } from '../core/node.js';
 import type { RGBA } from '../core/style.js';
 import type { GlyphAtlas } from '../text/atlas.js';
 import { BYTES_PER_INSTANCE, FLOATS_PER_INSTANCE, type DrawList } from './drawlist.js';
-import type { Renderer, Viewport } from './renderer.js';
+import { TextureCache, type Renderer, type Viewport } from './renderer.js';
 import { GLSL_FRAGMENT, GLSL_VERTEX } from './shaders.js';
 
 export function createWebGL2Renderer(canvas: HTMLCanvasElement, atlasSize: number): Renderer | null {
@@ -36,7 +36,7 @@ class WebGL2Renderer implements Renderer {
   private bufferBytes = 0;
   private atlasTexture: WebGLTexture;
   private atlasGeneration = -1;
-  private images = new WeakMap<ImageSource, WebGLTexture>();
+  private images = new TextureCache<ImageSource, WebGLTexture>((t) => this.gl.deleteTexture(t));
   private uViewport: WebGLUniformLocation | null;
   private uDpr: WebGLUniformLocation | null;
 
@@ -85,16 +85,14 @@ class WebGL2Renderer implements Renderer {
   }
 
   private imageTexture(src: ImageSource): WebGLTexture {
-    let t = this.images.get(src);
-    if (!t) {
+    return this.images.get(src, () => {
       const gl = this.gl;
-      t = this.makeTexture();
+      const t = this.makeTexture();
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, src as TexImageSource);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      this.images.set(src, t);
-    }
-    return t;
+      return t;
+    });
   }
 
   private uploadAtlas(atlas: GlyphAtlas): void {
@@ -134,6 +132,7 @@ class WebGL2Renderer implements Renderer {
     gl.clearColor(clear[0] * clear[3], clear[1] * clear[3], clear[2] * clear[3], clear[3]);
     gl.clear(gl.COLOR_BUFFER_BIT);
     this.drawCalls = 0;
+    this.images.endFrame();
     if (list.count === 0) return;
 
     gl.useProgram(this.program);
@@ -173,6 +172,7 @@ class WebGL2Renderer implements Renderer {
     const gl = this.gl;
     gl.deleteBuffer(this.buffer);
     gl.deleteTexture(this.atlasTexture);
+    this.images.clear();
     gl.deleteVertexArray(this.vao);
     gl.deleteProgram(this.program);
   }

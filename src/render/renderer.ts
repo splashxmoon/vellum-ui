@@ -24,3 +24,36 @@ export interface Renderer {
   render(list: DrawList, atlas: GlyphAtlas, viewport: Viewport, clear: RGBA): void;
   destroy(): void;
 }
+
+/**
+ * GPU textures for images, keyed by source, with the frame each was last drawn in. Textures not
+ * drawn for `maxIdleFrames` are freed (checked every 120 frames), and everything is freed on
+ * clear(), so a long-running app that shows many images doesn't keep them all on the GPU.
+ */
+export class TextureCache<S extends object, T> {
+  private map = new Map<S, { value: T; used: number }>();
+  private frame = 0;
+  constructor(private free: (value: T) => void, private maxIdleFrames = 600) {}
+
+  get size(): number { return this.map.size; }
+
+  get(src: S, make: () => T): T {
+    let e = this.map.get(src);
+    if (!e) this.map.set(src, (e = { value: make(), used: this.frame }));
+    e.used = this.frame;
+    return e.value;
+  }
+
+  /** Call once per rendered frame, after its commands are submitted. */
+  endFrame(): void {
+    if (++this.frame % 120 !== 0) return;
+    for (const [k, e] of this.map) {
+      if (this.frame - e.used > this.maxIdleFrames) { this.free(e.value); this.map.delete(k); }
+    }
+  }
+
+  clear(): void {
+    for (const e of this.map.values()) this.free(e.value);
+    this.map.clear();
+  }
+}
