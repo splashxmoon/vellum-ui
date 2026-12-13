@@ -1,6 +1,7 @@
 import { Animator, type AnimatableStyle, type AnimateOptions } from './anim/animator.js';
 import { markTreeLayoutDirty, resolveStyles, UINode, type NodeHost } from './core/node.js';
-import { parseColor, type ColorInput, type Style } from './core/style.js';
+import { parseColor, type ColorInput, type RGBA, type Style } from './core/style.js';
+import { TextSelection } from './text/selection.js';
 import { dispatch, InputManager, UIEvent } from './input/events.js';
 import { TextBridge } from './input/textbridge.js';
 import { AccessibilityMirror } from './a11y.js';
@@ -29,6 +30,8 @@ export interface AppOptions {
   accessibility?: boolean;
   /** Accessible name for the whole canvas UI. */
   label?: string;
+  /** Highlight behind selected text (nodes with `userSelect: 'text'`). */
+  selectionColor?: ColorInput;
 }
 
 export interface FrameStats {
@@ -72,6 +75,7 @@ export class App implements NodeHost {
   readonly atlas: GlyphAtlas;
   readonly drawList = new DrawList();
   readonly stats: FrameStats;
+  private frameListeners = new Set<(stats: FrameStats) => void>();
 
   private renderer: Renderer;
   private width = 0;
@@ -108,6 +112,11 @@ export class App implements NodeHost {
     this.root.name = 'root';
     this.root._host = this;
     this.input = new InputManager(() => this.root);
+    this.selection = new TextSelection(() => this.root, () => this.atlas);
+    this.selection.onChange = () => this.requestFrame();
+    this.input.selection = this.selection;
+    this.input.writeClipboard = (t) => { void navigator.clipboard?.writeText(t).catch(() => {}); };
+    this.selectionColor = parseColor(opts.selectionColor ?? 'rgba(124,140,255,0.38)');
     if (typeof document !== 'undefined') {
       this.textBridge = new TextBridge(canvas);
       if (opts.accessibility !== false) {
@@ -125,6 +134,19 @@ export class App implements NodeHost {
   }
 
   get backend(): BackendKind { return this.renderer.kind; }
+
+  /** Selected text in `userSelect: 'text'` nodes: `app.selection.text()`, `.clear()`, `.selectNode(n)`. */
+  readonly selection: TextSelection;
+  private selectionColor: RGBA;
+  /**
+   * Subscribe to every rendered frame, in addition to `onFrame`. Listeners run after the frame is
+   * submitted and must not change the tree synchronously (their changes land on the next frame).
+   * Returns an unsubscribe function. Used by the devtools inspector.
+   */
+  onFrameStats(fn: (stats: FrameStats) => void): () => void {
+    this.frameListeners.add(fn);
+    return () => { this.frameListeners.delete(fn); };
+  }
 
   /** Glyph metrics that match what gets drawn. */
   get measurer(): TextMeasurer { return this.atlas; }
@@ -215,7 +237,8 @@ export class App implements NodeHost {
     }
     const t1 = performance.now();
 
-    const buildOpts = { width: this.width, height: this.height, dpr: this.dpr, glyphs: this.atlas };
+    const sel = this.selection.isEmpty ? undefined : { rangeOf: (n: UINode) => this.selection.rangeOf(n), color: this.selectionColor };
+    const buildOpts = { width: this.width, height: this.height, dpr: this.dpr, glyphs: this.atlas, selection: sel };
     this.atlas.beginFrame();
     // If the atlas overflowed mid-build (evicted, or grew), quads emitted earlier point at stale
     // texels: rebuild. The atlas evicts once, then grows, so this converges in a few passes.
@@ -257,6 +280,7 @@ export class App implements NodeHost {
     // If nothing changes by then, that callback returns at once and the loop goes idle.
     else this.schedule();
     this.opts.onFrame?.(s);
+    for (const fn of this.frameListeners) fn(s);
   };
 
   private recoverAttempts = 0;
@@ -341,6 +365,12 @@ export class App implements NodeHost {
     });
     listen(c, 'pointercancel', (e) => this.input.pointerCancel(pos(e)));
     listen(c, 'pointerleave', (e) => this.input.pointerLeave(pos(e)));
+    // Edit > Copy (and any native copy) with selected canvas text and no text field focused.
+    listen(window, 'copy', (e) => {
+      if (!ours() || this.input.focused?.acceptsText || this.selection.isEmpty) return;
+      e.clipboardData?.setData('text/plain', this.selection.text());
+      e.preventDefault();
+    });
     listen(c, 'wheel', (e) => {
       e.preventDefault();
       this.input.wheel({ ...pos(e), deltaX: e.deltaX, deltaY: e.deltaY }, this.height, e.deltaMode);

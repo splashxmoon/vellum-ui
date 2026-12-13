@@ -1,6 +1,7 @@
 // Electron entry for the Vellum demo.
 //   npm run electron            -> builds the library + demo, then opens it
 //   VELLUM_DEV_URL=http://localhost:5199 electron examples/electron/main.mjs   -> live-reload against `npm run dev`
+//   npm run showcase            -> same, with --app=showcase: loads dist-showcase instead of dist-demo
 import { app, BrowserWindow } from 'electron';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -13,10 +14,12 @@ logGpuStatus(app);
 
 // VELLUM_SMOKE=1: load in a hidden window, print what the renderer reports, and quit (for CI).
 const smoke = process.env.VELLUM_SMOKE === '1';
+// --app=showcase opens the showcase build (examples/showcase); the default is the demo.
+const appName = process.argv.find((a) => a.startsWith('--app='))?.split('=')[1] ?? 'demo';
 
 function createWindow() {
   const win = new BrowserWindow(gpuWindowOptions({
-    title: 'Vellum demo', width: 1360, height: 860,
+    title: `Vellum ${appName}`, width: 1360, height: 860,
     webPreferences: smoke ? { backgroundThrottling: false } : {},
   }));
   if (smoke) runSmokeTest(win);
@@ -26,7 +29,7 @@ function createWindow() {
   const query = backend ? { backend } : {};
   const devUrl = process.env.VELLUM_DEV_URL;
   if (devUrl) win.loadURL(backend ? `${devUrl}?backend=${backend}` : devUrl);
-  else win.loadFile(path.join(here, '../../dist-demo/index.html'), { query });
+  else win.loadFile(path.join(here, `../../dist-${appName}/index.html`), { query });
 }
 
 function runSmokeTest(win) {

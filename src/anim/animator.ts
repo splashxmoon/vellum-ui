@@ -28,11 +28,11 @@ export interface SpringOptions {
 export type AnimateOptions = TweenOptions | SpringOptions;
 
 const COLOR_KEYS = new Set<keyof Style>(['backgroundColor', 'borderColor', 'color', 'shadowColor']);
-const NUMBER_DEFAULTS: Partial<Record<keyof Style, number>> = { opacity: 1 };
+const NUMBER_DEFAULTS: Partial<Record<keyof Style, number>> = { opacity: 1, scale: 1, scaleX: 1, scaleY: 1 };
 
 /** Style keys whose values can be interpolated. */
 export type AnimatableStyle = Pick<Style,
-  'opacity' | 'translateX' | 'translateY' | 'width' | 'height' | 'left' | 'top' | 'right' | 'bottom'
+  'opacity' | 'translateX' | 'translateY' | 'scale' | 'scaleX' | 'scaleY' | 'rotate' | 'width' | 'height' | 'left' | 'top' | 'right' | 'bottom'
   | 'borderRadius' | 'borderWidth' | 'shadowBlur' | 'shadowOffsetX' | 'shadowOffsetY' | 'shadowSpread'
   | 'gap' | 'flexGrow' | 'fontSize' | 'backgroundColor' | 'borderColor' | 'color' | 'shadowColor'>;
 
@@ -43,6 +43,8 @@ interface Track {
   to: number[];
   value: number[];
   velocity: number[];
+  /** Per component: the motion's size, which sets when a spring counts as settled. */
+  span: number[];
   start: number;
   delay: number;
   duration: number;
@@ -106,10 +108,13 @@ export class Animator {
       }
       if (prev) prev.resolve(false);
       if (!byKey) this.tracks.set(node, (byKey = new Map()));
+      const velocity = prev?.spring && spring ? [...prev.velocity] : from.map(() => 0);
+      // A spring retargeted near where it already is still carries its velocity: size the settle
+      // tolerance by that too (distance over ~100 ms), or it would chase micro-errors for ages.
+      const span = target.map((v, i) => Math.max(1e-3, Math.abs(v - from[i]), Math.abs(velocity[i]) * 0.1));
       promises.push(new Promise<boolean>((resolve) => {
         byKey!.set(key, {
-          key, color, from: [...from], to: target, value: [...from],
-          velocity: prev?.spring && spring ? [...prev.velocity] : from.map(() => 0),
+          key, color, from: [...from], to: target, value: [...from], velocity, span,
           start: now, delay: opts.delay ?? 0, duration, easing, spring, lastTime: now, resolve,
         });
       }));
@@ -173,7 +178,7 @@ function stepSpring(t: Track, now: number): boolean {
   }
   let settled = true;
   for (let i = 0; i < t.value.length; i++) {
-    const scale = Math.max(1e-3, Math.abs(t.to[i] - t.from[i]));
+    const scale = t.span[i];
     if (Math.abs(t.value[i] - t.to[i]) > scale * 1e-3 || Math.abs(t.velocity[i]) > scale * 1e-2) settled = false;
   }
   if (settled) { t.value = [...t.to]; t.velocity = t.velocity.map(() => 0); }

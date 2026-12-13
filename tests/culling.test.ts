@@ -19,13 +19,13 @@ function all(n: UINode, out: UINode[] = []): UINode[] {
   return out;
 }
 
-const CACHE_KEYS = ['_inkL', '_inkT', '_inkR', '_inkB', '_inkEpoch', '_inkDirty', '_subtreePainted', 'painted'] as const;
+const CACHE_KEYS = ['_inkL', '_inkT', '_inkR', '_inkB', '_inkEpoch', '_inkDirty', '_subtreePainted', 'painted', '_tf'] as const;
 
 /** Build a draw list from scratch (every cached bound ignored), leaving the caches as they were. */
 function freshBuild(root: UINode, w: number, h: number) {
   const nodes = all(root);
   const saved = nodes.map((n) => CACHE_KEYS.map((k) => n[k]));
-  const savedAbs = nodes.map((n) => ({ ...n.abs }));
+  const savedAbs = nodes.map((n) => ({ ref: n.abs, copy: { ...n.abs } }));
   const savedClip = nodes.map((n) => n.clip);
   const epoch = paintCache.inkEpoch;
   paintCache.inkEpoch = epoch + 1000;
@@ -34,7 +34,8 @@ function freshBuild(root: UINode, w: number, h: number) {
   const painted = nodes.map((n) => n.painted);
   nodes.forEach((n, i) => {
     CACHE_KEYS.forEach((k, j) => { (n as unknown as Record<string, unknown>)[k] = saved[i][j]; });
-    Object.assign(n.abs, savedAbs[i]);
+    n.abs = savedAbs[i].ref;
+    if (!Object.isFrozen(n.abs)) Object.assign(n.abs, savedAbs[i].copy);
     n.clip = savedClip[i];
   });
   paintCache.inkEpoch = epoch;
@@ -92,7 +93,7 @@ describe('cached culling paints exactly what a full walk paints', () => {
 
       for (let step = 0; step < 60; step++) {
         const n = pick(nodes);
-        switch (Math.floor(r() * 9)) {
+        switch (Math.floor(r() * 10)) {
           case 0: case 1: { const s = pick(scrollers); s.scrollTo(r() * 400, r() * 2000); break; }
           case 2: n.setStyle({ translateX: pick([0, -60, 120, 500]), translateY: pick([0, -200, 40, 900]) }); break;
           case 3: n.setStyle({ opacity: pick([0, 0.5, 1]) }); break;
@@ -101,6 +102,7 @@ describe('cached culling paints exactly what a full walk paints', () => {
           case 6: if (n.kind === 'text') n.text = pick(['', 'short', 'a much longer line of text that will wrap or spill']); break;
           case 7: n.setStyle({ backgroundColor: pick(['#456', undefined]), fontSize: pick([10, 14, 22]) }); break;
           case 8: n._setInteractionState(r() < 0.5, false); n.setHoverStyle(r() < 0.5 ? { translateY: 300, color: '#f00' } : undefined); break;
+          case 9: n.setStyle({ scale: pick([undefined, 1, 0.5, 3]), rotate: pick([undefined, 0, 30, 90]), transformOrigin: pick([undefined, [0, 0], ['100%', '50%']] as const) as Style['transformOrigin'] }); break;
         }
         resolveStyles(root);
         checkStyles(root, null);
@@ -128,7 +130,7 @@ describe('cached culling paints exactly what a full walk paints', () => {
         }
       }
     }
-  });
+  }, 30_000);
 
   it('does not visit offscreen rows when scrolling a long list', () => {
     const rows = Array.from({ length: 5000 }, (_, i) => view({ height: 20, flexShrink: 0, flexDirection: 'row' }, [text(`row ${i}`), view({ width: 8, height: 8, backgroundColor: '#0f0' })]));

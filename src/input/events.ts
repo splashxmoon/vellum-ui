@@ -1,4 +1,6 @@
 import type { UINode } from '../core/node.js';
+import { apply, invert } from '../core/affine.js';
+import { isSelectable, type TextSelection } from '../text/selection.js';
 
 export type UIEventType =
   | 'pointerdown' | 'pointerup' | 'pointermove' | 'pointerenter' | 'pointerleave' | 'click' | 'wheel'
@@ -63,9 +65,9 @@ export class UIEvent {
     this.native = init.native;
   }
 
-  /** Pointer position relative to the node currently handling the event. */
-  get localX(): number { return this.x - (this.currentTarget?.abs.x ?? 0); }
-  get localY(): number { return this.y - (this.currentTarget?.abs.y ?? 0); }
+  /** Pointer position relative to the node currently handling the event (in its own, untransformed space). */
+  get localX(): number { const n = this.currentTarget; return n ? toLayout(n, this.x, this.y)[0] - n.abs.x : this.x; }
+  get localY(): number { const n = this.currentTarget; return n ? toLayout(n, this.x, this.y)[1] - n.abs.y : this.y; }
 
   stopPropagation(): void { this.propagationStopped = true; }
   stopImmediatePropagation(): void { this.propagationStopped = this.immediateStopped = true; }
@@ -83,10 +85,19 @@ export function dispatch(e: UIEvent, bubbles = true): UIEvent {
   return e;
 }
 
+/** Map a screen point into a node's layout space (undoing any scale/rotate above or on it). */
+export function toLayout(n: UINode, x: number, y: number): [number, number] {
+  const t = n._tf;
+  if (!t) return [x, y];
+  const inv = invert(t);
+  return inv ? apply(inv, x, y) : [NaN, NaN];
+}
+
 function inside(n: UINode, x: number, y: number): boolean {
   const a = n.abs, c = n.clip;
-  return x >= a.x && x < a.x + a.width && y >= a.y && y < a.y + a.height
-    && x >= c[0] && x < c[2] && y >= c[1] && y < c[3];
+  if (!(x >= c[0] && x < c[2] && y >= c[1] && y < c[3])) return false;
+  if (n._tf) [x, y] = toLayout(n, x, y);
+  return x >= a.x && x < a.x + a.width && y >= a.y && y < a.y + a.height;
 }
 
 /** Topmost painted node under (x, y), using rects from the last paint. */
@@ -181,6 +192,11 @@ export class InputManager {
   private lastY = -1;
   /** Called after focus moves (the App uses it for text input and accessibility). */
   onFocusChange?: (node: UINode | null) => void;
+  /** Text selection driven by pointer drags over `userSelect: 'text'` nodes (set by the App). */
+  selection: TextSelection | null = null;
+  private selecting = false;
+  /** Write text to the clipboard (the App supplies the platform call). */
+  writeClipboard?: (text: string) => void;
 
   constructor(private getRoot: () => UINode) {}
 
@@ -192,6 +208,10 @@ export class InputManager {
 
   pointerMove(init: PointerInit & { shiftKey?: boolean }): void {
     this.lastX = init.x; this.lastY = init.y;
+    if (this.selecting && this.selection) {
+      const p = this.selection.pointAt(init.x, init.y);
+      if (p) this.selection.extend(p);
+    }
     if (this.drag) {
       const d = this.drag;
       const p = d.axis === 'y' ? init.y : init.x;
@@ -227,10 +247,29 @@ export class InputManager {
       let f: UINode | null = target;
       while (f && f.tabIndex === undefined) f = f.parent;
       this.focus(f);
+      if (this.pressButton === 0) this.startSelection(target, init);
     }
   }
 
+  /** Like the DOM: press on selectable text to place/extend a selection, elsewhere to clear it. */
+  private startSelection(target: UINode, init: PointerInit & { shiftKey?: boolean }): void {
+    const sel = this.selection;
+    if (!sel) return;
+    if (!isSelectable(target)) {
+      if (!init.shiftKey) sel.clear();
+      return;
+    }
+    const p = sel.pointIn(target, init.x, init.y);
+    const clicks = init.detail ?? 1;
+    if (clicks >= 3) sel.selectNode(target);
+    else if (clicks === 2) sel.selectWord(p);
+    else if (init.shiftKey && sel.anchor) sel.extend(p);
+    else sel.set(p);
+    this.selecting = clicks === 1;
+  }
+
   pointerUp(init: PointerInit): void {
+    this.selecting = false;
     if (this.drag) { this.drag = null; this.updateHover(init); return; }
     const target = this.updateHover(init);
     const down = this.pressedNode;
@@ -249,6 +288,7 @@ export class InputManager {
   /** The pointer was taken away (touch cancel, lost capture): end the press without a click. */
   pointerCancel(init: PointerInit): void {
     this.drag = null;
+    this.selecting = false;
     const down = this.pressedNode;
     this.pressedNode = null;
     this.setPressChain([]);
@@ -260,6 +300,11 @@ export class InputManager {
     if (this.focusedNode && subtree.contains(this.focusedNode)) this.focus(null);
     if (this.pressedNode && subtree.contains(this.pressedNode)) { this.pressedNode = null; this.setPressChain([]); }
     if (this.drag && subtree.contains(this.drag.node)) this.drag = null;
+    const sel = this.selection;
+    if (sel && ((sel.anchor && subtree.contains(sel.anchor.node)) || (sel.focus && subtree.contains(sel.focus.node)))) {
+      this.selecting = false;
+      sel.clear();
+    }
     if (this.hoverChain.some((n) => subtree.contains(n))) {
       for (const n of this.hoverChain) if (subtree.contains(n)) n._setInteractionState(false, false);
       this.hoverChain = this.hoverChain.filter((n) => !subtree.contains(n));
@@ -367,6 +412,12 @@ export class InputManager {
       return true;
     }
     const f = this.focusedNode;
+    // Copy selected (non-editable) text; text fields keep their own native clipboard.
+    if (!f?.acceptsText && (init.metaKey || init.ctrlKey) && !init.altKey && init.key.toLowerCase() === 'c'
+      && this.selection && !this.selection.isEmpty) {
+      this.writeClipboard?.(this.selection.text());
+      return true;
+    }
     if (f && (init.key === 'Enter' || init.key === ' ') && f.hasHandlers('click') && !f.acceptsText) {
       const a = f.abs;
       dispatch(new UIEvent('click', f, { x: a.x + a.width / 2, y: a.y + a.height / 2 }));
@@ -406,6 +457,7 @@ export class InputManager {
     this.setHoverChain(chain(target), init);
     let cursor = 'default';
     for (const n of this.hoverChain) if (n.computed.cursor) { cursor = n.computed.cursor; break; }
+    if (cursor === 'default' && isSelectable(target)) cursor = 'text';
     this.cursor = cursor;
     return target;
   }

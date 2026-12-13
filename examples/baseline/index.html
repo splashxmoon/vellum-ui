@@ -109,24 +109,26 @@ let matches = null;
 document.getElementById('nav').innerHTML = ['Overview','Renderer','Layout','Animation','Input','Settings'].map((n,i)=>`<div class="${i?'':'on'}">${n}</div>`).join('');
 
 // stats
-const labels = ['Frame rate','CPU frame','Quads','Draw calls','Frames drawn'];
+// Measured only: rAF interval (frame rate, worst frame in the last 500 ms),
+// real DOM node count, and frames drawn. No draw-call or quad counts exist for DOM.
+const labels = ['Frame rate','Worst frame','DOM nodes','Draw calls','Frames drawn'];
 document.getElementById('stats').innerHTML = labels.map(l=>`<div class="panel stat"><div class="label">${l}</div><div class="v">—</div></div>`).join('');
 const statVals = [...document.querySelectorAll('.stat .v')];
-let frames = 0, last = performance.now(), fpsAcc = 0, fpsN = 0;
+let frames = 0, last = performance.now(), fpsAcc = 0, fpsN = 0, maxDt = 0;
 function tick(now) {
   frames++;
   const dt = now - last; last = now;
-  if (dt > 0 && dt < 250) { fpsAcc += 1000 / dt; fpsN++; }
+  if (dt > 0 && dt < 250) { fpsAcc += 1000 / dt; fpsN++; if (dt > maxDt) maxDt = dt; }
   requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
 setInterval(() => {
   const fps = fpsN ? Math.round(fpsAcc / fpsN) : 0; fpsAcc = 0; fpsN = 0;
-  const t0 = performance.now(); const count = document.querySelectorAll('.r').length;
+  const worst = maxDt; maxDt = 0;
   statVals[0].textContent = fps + ' fps';
-  statVals[1].textContent = (performance.now() - t0).toFixed(2) + ' ms';
-  statVals[2].textContent = (count * 8).toLocaleString();
-  statVals[3].textContent = '—';
+  statVals[1].textContent = worst.toFixed(1) + ' ms';
+  statVals[2].textContent = document.getElementsByTagName('*').length.toLocaleString();
+  statVals[3].textContent = 'n/a';
   statVals[4].textContent = frames.toLocaleString();
 }, 500);
 

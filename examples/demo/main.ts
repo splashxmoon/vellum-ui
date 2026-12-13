@@ -1,4 +1,4 @@
-import { createApp, image, text, textInput, view, virtualList, type App, type UINode, type Style } from '../../src/index.js';
+import { attachInspector, createApp, image, text, textInput, view, virtualList, type App, type UINode, type Style } from '../../src/index.js';
 
 const C = {
   bg: '#0b0d12',
@@ -35,12 +35,14 @@ function button(caption: string, onClick: () => void, primary = false): UINode {
       flexDirection: 'row', alignItems: 'center',
       padding: [8, 14, 8, 14], borderRadius: 8, cursor: 'pointer',
       backgroundColor: primary ? C.accent : C.panelHi,
-      borderColor: primary ? C.accent : C.line, borderWidth: 1,
+      borderColor: primary ? 'rgba(255,255,255,0.18)' : C.line, borderWidth: 1,
+      // GPU gradient + scale-on-press: both are paint-only (no layout).
+      backgroundGradient: primary ? { type: 'linear', angle: 120, from: '#8b9bff', to: '#c084fc' } : undefined,
     },
     [text(caption, { color: primary ? '#0b0d12' : C.text, fontSize: 13, fontWeight: 600, pointerEvents: 'none' })],
     {
       hover: { backgroundColor: primary ? '#97a3ff' : '#1e2330' },
-      active: { translateY: 1 },
+      active: { translateY: 1, scale: 0.96 },
       focus: focusRing,
       tabIndex: 0,
       role: 'button',
@@ -120,6 +122,7 @@ function equalizer(app: App): { node: UINode; toggle: () => boolean } {
     const bar = view({
       height: H, borderRadius: 3, translateY: H * 0.7,
       backgroundColor: `rgb(${hsl(hue, 0.75, 0.65).join(',')})`,
+      backgroundGradient: { type: 'linear', angle: 0, from: `rgb(${hsl(hue, 0.7, 0.42).join(',')})`, to: `rgb(${hsl(hue + 25, 0.9, 0.72).join(',')})`, stops: [0.3, 1] },
     });
     bars.push(bar);
     return view({ flexGrow: 1, flexBasis: 0, height: H, overflow: 'hidden', borderRadius: 3, backgroundColor: '#1a1e29' }, [bar]);
@@ -165,7 +168,7 @@ function springCards(app: App): { node: UINode; shuffle: () => void } {
   ];
   const swatches: UINode[] = [];
   const cards = specs.map(([title, body], i) => {
-    const swatch = view({ width: 10, height: 10, borderRadius: 5, backgroundColor: palette[i] });
+    const swatch = view({ width: 10, height: 10, borderRadius: 3, backgroundColor: palette[i] });
     swatches.push(swatch);
     const card = view(
       {
@@ -178,12 +181,15 @@ function springCards(app: App): { node: UINode; shuffle: () => void } {
         text(body, { color: C.muted, fontSize: 12, lineHeight: 17 }),
       ],
     );
-    card.on('pointerenter', () => app.animate(card, { translateY: -4, shadowBlur: 22, shadowOffsetY: 10, borderColor: '#3a4260' }, { spring: { stiffness: 320, damping: 22 } }));
-    card.on('pointerleave', () => app.animate(card, { translateY: 0, shadowBlur: 6, shadowOffsetY: 2, borderColor: C.line }, { spring: { stiffness: 320, damping: 26 } }));
+    card.on('pointerenter', () => app.animate(card, { translateY: -4, scale: 1.03, shadowBlur: 22, shadowOffsetY: 10, borderColor: '#3a4260' }, { spring: { stiffness: 320, damping: 22 } }));
+    card.on('pointerleave', () => app.animate(card, { translateY: 0, scale: 1, shadowBlur: 6, shadowOffsetY: 2, borderColor: C.line }, { spring: { stiffness: 320, damping: 26 } }));
     return card;
   });
   const shuffle = () => {
-    swatches.forEach((s) => app.animate(s, { backgroundColor: palette[Math.floor(Math.random() * palette.length)] }, { duration: 400, easing: 'easeInOutCubic' }));
+    swatches.forEach((s) => {
+      app.animate(s, { backgroundColor: palette[Math.floor(Math.random() * palette.length)] }, { duration: 400, easing: 'easeInOutCubic' });
+      app.animate(s, { rotate: (s.style.rotate ?? 0) + 180 }, { spring: { stiffness: 180, damping: 14 } });
+    });
   };
   const node = view({ ...panel, flexGrow: 2, flexBasis: 0 }, [
     label('HOVER A CARD · SPRING PHYSICS'),
@@ -295,7 +301,7 @@ async function main() {
     view({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, [
       view({ gap: 4 }, [
         text('Renderer overview', { color: C.text, fontSize: 22, fontWeight: 700 }),
-        text('Every pixel on this screen is drawn by one instanced GPU pipeline.', { color: C.muted, fontSize: 13 }),
+        text('Every pixel on this screen is drawn by one instanced GPU pipeline. Select this text and copy it; press Cmd/Ctrl+Shift+I to inspect.', { color: C.muted, fontSize: 13, userSelect: 'text' }),
       ]),
       view({ flexDirection: 'row', gap: 8 }, [button('Shuffle colours', cards.shuffle), eqButton]),
     ]),
@@ -328,6 +334,8 @@ async function main() {
   setTimeout(refresh, 50);
   setInterval(refresh, 500);
 
+  // Devtools: Cmd/Ctrl+Shift+I toggles box-model highlighting, a node panel and a frame-time HUD.
+  attachInspector(app);
   (window as unknown as { vellum: App }).vellum = app;
 }
 

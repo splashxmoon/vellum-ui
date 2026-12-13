@@ -48,6 +48,13 @@ describe('incremental layout equals a fresh layout', () => {
         justifyContent: pick(['start', 'center', 'space-between'] as const),
         ...(r() < 0.3 ? { width: pick([80, 150, '50%'] as const) } : {}),
         ...(r() < 0.2 ? { flexGrow: 1 } : {}),
+        ...(r() < 0.35 ? { flexWrap: pick(['wrap', 'wrap-reverse', 'nowrap'] as const) } : {}),
+        ...(r() < 0.25 ? { alignContent: pick(['start', 'center', 'end', 'stretch', 'space-between', 'space-around', 'space-evenly'] as const) } : {}),
+        ...(r() < 0.2 ? { rowGap: pick([0, 2, 7]) } : {}),
+        ...(r() < 0.2 ? { columnGap: pick([0, 5]) } : {}),
+        ...(r() < 0.15 ? { aspectRatio: pick([0.5, 1, 2.5]) } : {}),
+        ...(r() < 0.1 ? { height: pick([40, 120]) } : {}),
+        ...(r() < 0.1 ? { maxHeight: 90, flexBasis: pick([0, 30, 'auto'] as const) } : {}),
       });
       const root = view({ alignItems: 'start' }, [make(0)]);
       nodes.push(root);
@@ -65,7 +72,7 @@ describe('incremental layout equals a fresh layout', () => {
         else if (op < 0.7 && n.kind === 'view' && n.children.length > 1) n.removeChild(pick(n.children));
         else if (op < 0.8 && n.kind === 'view') { const t = text('new'); nodes.push(t); n.appendChild(t); }
         else if (op < 0.85) width = vw();
-        else if (op < 0.92) n.setHoverStyle({ padding: pick([0, 8]) });
+        else if (op < 0.92) n.setHoverStyle(r() < 0.5 ? { padding: pick([0, 8]) } : { flexWrap: pick(['wrap', 'nowrap'] as const), rowGap: pick([0, 4]) });
         else n._setInteractionState(!n.hovered, false);
 
         if (r() < 0.6) {
@@ -78,7 +85,7 @@ describe('incremental layout equals a fresh layout', () => {
         }
       }
     }
-  });
+  }, 30_000);
 });
 
 function firstDiff(a: UINode, b: UINode, path: string): string | null {

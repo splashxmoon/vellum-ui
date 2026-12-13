@@ -1,4 +1,5 @@
 import { INHERITED_KEYS, LAYOUT_KEYS, touchesLayout, type Style } from './style.js';
+import type { Affine } from './affine.js';
 import { UIEvent, type UIEventType } from '../input/events.js';
 import type { AnimatableStyle, AnimateOptions } from '../anim/animator.js';
 import type { TextMeasurer } from '../text/text.js';
@@ -61,6 +62,11 @@ let nextId = 1;
 const D0 = -0;
 const NO_LINES = Object.freeze([]) as unknown as TextLine[];
 const NO_CLIP = Object.freeze([0, 0, 0, 0]) as unknown as [number, number, number, number];
+const NO_NUMS = Object.freeze([]) as unknown as number[];
+const NO_CHILDREN = Object.freeze([]) as unknown as UINode[];
+const NO_STYLE: Style = Object.freeze({});
+/** Shared until a node is first painted (most nodes in a long list never are). Never written. */
+export const NO_RECT: Rect = Object.freeze({ x: 0, y: 0, width: 0, height: 0 }) as Rect;
 
 export class UINode {
   readonly id = nextId++;
@@ -69,7 +75,8 @@ export class UINode {
   name?: string;
 
   parent: UINode | null = null;
-  readonly children: UINode[] = [];
+  /** Read-only for users: change it with appendChild/insertBefore/removeChild/setChildren. */
+  children: UINode[] = NO_CHILDREN;
 
   private _style: Style;
   private _hoverStyle?: Partial<Style>;
@@ -83,7 +90,7 @@ export class UINode {
   /** Set on the root by the App. */
   _host: NodeHost | null = null;
   /** Effective style: inherited text props + own style + hover/active overrides. Filled by resolveStyles(). */
-  computed: Style = {};
+  computed: Style = NO_STYLE;
   _computedFrom: Style | null = null;
   _styleDirty = true;
   /** Something below this node needs its style resolved (lets resolveStyles skip clean subtrees). */
@@ -103,21 +110,25 @@ export class UINode {
    * [fw, fh, aw, ah, pw, ph, w, h] records (NaN = undefined): a node rarely sees more than
    * two or three input sets, and a linear scan beats hashing string keys.
    */
-  _measure: number[] = [];
-  /** Inputs of the last final layout ([] = none), same encoding. */
-  _finalKey: number[] = [];
-  _finalSize = { w: 0, h: 0 };
+  _measure: number[] = NO_NUMS;
+  /** Inputs of the last final layout ([] = none), same encoding. Replaced, never grown. */
+  _finalKey: number[] = NO_NUMS;
 
   // ---- scroll state (overflow: 'scroll') ----
   scrollX = 0;
   scrollY = 0;
 
   // ---- paint output (absolute, after scroll and translate), used for hit-testing ----
-  readonly abs: Rect = { x: D0, y: D0, width: D0, height: D0 };
+  abs: Rect = NO_RECT;
   /** Visible clip in absolute coords [x0, y0, x1, y1]. */
   clip: [number, number, number, number] = NO_CLIP;
   /** False when culled (outside its clip) or display: none in the last paint. */
   painted = false;
+  /**
+   * Screen transform from the last paint when this node or an ancestor is scaled/rotated (null: none).
+   * `abs` is then in untransformed layout space; map screen points through its inverse.
+   */
+  _tf: Affine | null = null;
 
   // ---- paint cache (owned by the draw list builder) ----
   /** This node or something below it was painted in the last build (lets culled subtrees be skipped). */
@@ -280,6 +291,7 @@ export class UINode {
   insertBefore(child: UINode, before: UINode | null): this {
     if (child === this || child.contains(this)) throw new Error('vellum: cannot insert a node into itself');
     child.parent?.removeChild(child);
+    if (this.children === NO_CHILDREN) this.children = [];
     const i = before ? this.children.indexOf(before) : -1;
     if (i >= 0) this.children.splice(i, 0, child);
     else this.children.push(child);
@@ -305,6 +317,7 @@ export class UINode {
     const host = this.root()._host;
     for (const c of this.children) if (!keep.has(c)) host?.detach?.(c);
     for (const c of this.children) c.parent = null;
+    if (this.children === NO_CHILDREN) this.children = [];
     this.children.length = 0;
     for (const c of children) {
       c.parent?.removeChild(c);
@@ -407,8 +420,8 @@ export class UINode {
   _markLayoutDirty(): void {
     for (let n: UINode | null = this; n; n = n.parent) {
       n._layoutDirty = true;
-      n._finalKey.length = 0;
-      n._measure.length = 0;
+      n._finalKey = NO_NUMS;
+      n._measure = NO_NUMS;
     }
   }
 }
@@ -416,8 +429,8 @@ export class UINode {
 /** Drop every cached layout in a tree (fonts or text metrics changed underneath it). */
 export function markTreeLayoutDirty(node: UINode): void {
   node._layoutDirty = true;
-  node._finalKey.length = 0;
-  node._measure.length = 0;
+  node._finalKey = NO_NUMS;
+  node._measure = NO_NUMS;
   for (const c of node.children) markTreeLayoutDirty(c);
 }
 
@@ -425,23 +438,34 @@ export function markTreeLayoutDirty(node: UINode): void {
 export function resolveStyles(node: UINode, parentComputed: Style | null = null): void {
   const prevComputed = node.computed;
   if (node._styleDirty || node._computedFrom !== parentComputed) {
-    const c: Style = {};
-    if (parentComputed) {
-      for (const k of INHERITED_KEYS) {
-        const v = parentComputed[k];
-        if (v !== undefined) (c as Record<string, unknown>)[k] = v;
+    const own = node.style;
+    const state = (node.hovered && node.hoverStyle) || (node.pressed && node.activeStyle) || (node.focusVisible && node.focusStyle);
+    let c: Style;
+    // Share instead of copying when nothing would be merged in: most nodes of a big tree either
+    // override every inherited value they get, or have no style of their own. (computed is never mutated.)
+    if (!state && overridesInherited(own, parentComputed)) c = own;
+    else if (!state && isEmptyStyle(own)) c = inheritedOf(parentComputed!);
+    else {
+      c = {};
+      if (parentComputed) {
+        for (const k of INHERITED_KEYS) {
+          const v = parentComputed[k];
+          if (v !== undefined) (c as Record<string, unknown>)[k] = v;
+        }
       }
+      Object.assign(c, own);
+      if (node.hovered && node.hoverStyle) Object.assign(c, node.hoverStyle);
+      if (node.pressed && node.activeStyle) Object.assign(c, node.activeStyle);
+      if (node.focusVisible && node.focusStyle) Object.assign(c, node.focusStyle);
     }
-    Object.assign(c, node.style);
-    if (node.hovered && node.hoverStyle) Object.assign(c, node.hoverStyle);
-    if (node.pressed && node.activeStyle) Object.assign(c, node.activeStyle);
-    if (node.focusVisible && node.focusStyle) Object.assign(c, node.focusStyle);
     const prev = node.computed;
-    for (const k of LAYOUT_KEYS) {
-      if (prev[k] !== c[k]) { node._markLayoutDirty(); break; }
-    }
-    for (const k of INK_KEYS) {
-      if (prev[k] !== c[k]) { node._markInkDirty(); break; }
+    if (c !== prev) {
+      for (const k of LAYOUT_KEYS) {
+        if (prev[k] !== c[k]) { node._markLayoutDirty(); break; }
+      }
+      for (const k of INK_KEYS) {
+        if (prev[k] !== c[k]) { node._markInkDirty(); break; }
+      }
     }
     node.computed = c;
     node._computedFrom = parentComputed;
@@ -456,8 +480,39 @@ export function resolveStyles(node: UINode, parentComputed: Style | null = null)
   }
 }
 
+/** True when the parent passes down no inherited value that `own` doesn't set itself. */
+function overridesInherited(own: Style, parent: Style | null): boolean {
+  if (!parent) return true;
+  for (const k of INHERITED_KEYS) if (parent[k] !== undefined && own[k] === undefined) return false;
+  return true;
+}
+
+function isEmptyStyle(s: Style): boolean {
+  for (const _ in s) return false;
+  return true;
+}
+
+/** The inherited part of a computed style, shared by every unstyled child of it. */
+const inheritedCache = new WeakMap<Style, Style>();
+function inheritedOf(parent: Style): Style {
+  let v = inheritedCache.get(parent);
+  if (!v) {
+    const c: Style = {};
+    for (const k of INHERITED_KEYS) {
+      const x = parent[k];
+      if (x !== undefined) (c as Record<string, unknown>)[k] = x;
+    }
+    v = c;
+    inheritedCache.set(parent, v);
+  }
+  return v;
+}
+
 /** Paint-only keys that move or grow what a node draws (layout keys are covered by the layout epoch). */
-const INK_KEYS = ['translateX', 'translateY', 'opacity', 'shadowColor', 'shadowBlur', 'shadowSpread', 'shadowOffsetX', 'shadowOffsetY'] as const;
+const INK_KEYS = [
+  'translateX', 'translateY', 'opacity', 'shadowColor', 'shadowBlur', 'shadowSpread', 'shadowOffsetX', 'shadowOffsetY',
+  'scale', 'scaleX', 'scaleY', 'rotate', 'transformOrigin',
+] as const;
 
 /** Shared paint-cache state. Layout bumps the epoch, which invalidates every cached ink bound. */
 export const paintCache = { inkEpoch: 0 };

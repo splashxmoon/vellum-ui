@@ -79,6 +79,25 @@ export function breakLines(content: string, font: string, maxWidth: number, wrap
   return out;
 }
 
+/**
+ * Offset in `content` where each line from breakLines starts. A paragraph break consumes its '\n',
+ * a wrap consumes the one space it broke at, and a word split mid-word consumes nothing.
+ */
+export function lineStartOffsets(content: string, lines: readonly TextLine[]): number[] {
+  if (content === '' || lines.length === 0) return [0];
+  const starts: number[] = [];
+  let off = 0;
+  for (let i = 0; i < lines.length; i++) {
+    starts.push(off);
+    off += lines[i].text.length;
+    if (i + 1 < lines.length) {
+      const c = content[off];
+      if (c === '\n' || c === ' ') off += 1;
+    }
+  }
+  return starts;
+}
+
 /** A measurer with fixed-width glyphs, for tests and headless layout. */
 export class MonospaceMeasurer implements GlyphProvider {
   constructor(private ratio = 0.5) {}

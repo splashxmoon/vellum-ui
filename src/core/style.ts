@@ -5,6 +5,15 @@ export type Edges = number | [top: number, right: number, bottom: number, left: 
 export type ColorInput = string | RGBA;
 export type RGBA = [r: number, g: number, b: number, a: number];
 
+/**
+ * Two-stop gradients. `linear`: `angle` in degrees like CSS (0 = bottom to top, 90 = left to right,
+ * default 180 = top to bottom). `radial`: an ellipse from `center` (fractions of the box, default
+ * [0.5, 0.5]) out to the farthest corner. Optional `stops` move where the two colours sit (0..1).
+ */
+export type Gradient =
+  | { type: 'linear'; from: ColorInput; to: ColorInput; angle?: number; stops?: [number, number] }
+  | { type: 'radial'; from: ColorInput; to: ColorInput; center?: [number, number]; stops?: [number, number] };
+
 export interface Style {
   // ---- layout ----
   display?: 'flex' | 'none';
@@ -27,7 +36,18 @@ export interface Style {
   flexShrink?: number;
   /** Starting main size before growing/shrinking. 0 with flexGrow: 1 splits space evenly, like CSS `flex: 1`. */
   flexBasis?: Length;
+  /** Space between items and, when wrapping, between lines. `rowGap`/`columnGap` override it per axis. */
   gap?: number;
+  /** Vertical space: between items of a column, or between the lines of a wrapping row. Defaults to `gap`. */
+  rowGap?: number;
+  /** Horizontal space: between items of a row, or between the lines of a wrapping column. Defaults to `gap`. */
+  columnGap?: number;
+  /** 'wrap' breaks items onto new lines when they overflow the main axis; 'wrap-reverse' stacks lines the other way. Default 'nowrap'. */
+  flexWrap?: 'nowrap' | 'wrap' | 'wrap-reverse';
+  /** How the lines of a wrapping container share its cross size. Default 'stretch'. No effect on 'nowrap'. */
+  alignContent?: 'start' | 'center' | 'end' | 'stretch' | 'space-between' | 'space-around' | 'space-evenly';
+  /** Width / height. Derives the auto dimension from the definite one (then clamps it by its min/max). */
+  aspectRatio?: number;
   padding?: Edges;
   margin?: Edges;
   overflow?: 'visible' | 'hidden' | 'scroll';
@@ -47,6 +67,16 @@ export interface Style {
   /** Visual-only transforms: they move what is drawn and hit-tested, not the layout. */
   translateX?: number;
   translateY?: number;
+  /** Uniform scale (multiplies scaleX/scaleY). Visual-only like translate: drawn and hit-tested, layout unchanged. */
+  scale?: number;
+  scaleX?: number;
+  scaleY?: number;
+  /** Rotation in degrees, clockwise. */
+  rotate?: number;
+  /** Pivot for scale/rotate: px from the box's top-left, or percentages of its size. Default ['50%', '50%']. */
+  transformOrigin?: [x: number | `${number}%`, y: number | `${number}%`];
+  /** A gradient painted as the background (over backgroundColor). Colours interpolate in premultiplied space, like CSS. */
+  backgroundGradient?: Gradient;
 
   // ---- text ----
   color?: ColorInput;
@@ -66,6 +96,8 @@ export interface Style {
 
   // ---- interaction ----
   cursor?: string;
+  /** 'text' lets people select (drag, double/triple-click) and copy text inside. Inherited. Default 'none'. */
+  userSelect?: 'none' | 'text';
   pointerEvents?: 'auto' | 'none';
 }
 
@@ -74,11 +106,12 @@ export const LAYOUT_KEYS: ReadonlySet<keyof Style> = new Set<keyof Style>([
   'display', 'position', 'left', 'top', 'right', 'bottom', 'width', 'height',
   'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'flexDirection', 'justifyContent',
   'alignItems', 'alignSelf', 'flexGrow', 'flexShrink', 'flexBasis', 'gap', 'padding', 'margin', 'overflow',
+  'rowGap', 'columnGap', 'flexWrap', 'alignContent', 'aspectRatio',
   'borderWidth', 'fontSize', 'fontFamily', 'fontWeight', 'lineHeight', 'whiteSpace',
 ]);
 
 /** Text properties a child inherits from its parent when it does not set them. */
-export const INHERITED_KEYS = ['color', 'fontSize', 'fontFamily', 'fontWeight', 'lineHeight', 'textAlign', 'whiteSpace'] as const;
+export const INHERITED_KEYS = ['color', 'fontSize', 'fontFamily', 'fontWeight', 'lineHeight', 'textAlign', 'whiteSpace', 'userSelect'] as const;
 
 export function touchesLayout(partial: Partial<Style>): boolean {
   for (const k in partial) if (LAYOUT_KEYS.has(k as keyof Style)) return true;

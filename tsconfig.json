@@ -10,7 +10,8 @@
     "noImplicitOverride": true,
     "skipLibCheck": true,
     "isolatedModules": true,
-    "verbatimModuleSyntax": true
+    "verbatimModuleSyntax": true,
+    "jsx": "react-jsx"
   },
-  "include": ["src", "tests", "examples/demo"]
+  "include": ["src", "tests", "examples/demo", "examples/showcase"]
 }

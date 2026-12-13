@@ -106,7 +106,26 @@ async function run(backend) {
   await sleep(1200);
   const anim = await js(`({ active: vellum.animator.active, fps: vellum.stats.fps, frameMs: vellum.stats.frameMs, didLayout: vellum.stats.didLayout, frames: vellum.stats.frames })`);
   check(backend, 'button click starts the animation', anim.active, JSON.stringify(anim));
-  check(backend, 'animation frames are paint-only (no layout)', anim.didLayout === false);
+  // The demo refreshes its stats text every 500ms, which legitimately needs layout. Freeze those
+  // labels while sampling (comparing their text races with rAF ordering), then assert that every
+  // animation frame is paint-only.
+  const sample = await js(`(async () => {
+    const values = __q.byText('FRAMES DRAWN').parent.parent.children.map((card) => card.children[1]);
+    for (const v of values) { const t = v.text; Object.defineProperty(v, 'text', { configurable: true, get: () => t, set: () => {} }); }
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    let frame = vellum.stats.frames, checked = 0, layouts = 0;
+    for (let i = 0; i < 12; i++) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      if (frame !== vellum.stats.frames) {
+        checked++;
+        if (vellum.stats.didLayout) layouts++;
+      }
+      frame = vellum.stats.frames;
+    }
+    for (const v of values) delete v.text;
+    return { checked, layouts };
+  })()`);
+  check(backend, 'animation-only frames skip layout', sample.checked >= 10 && sample.layouts === 0, JSON.stringify(sample));
   await shot('4-animating');
   const fa = await js('vellum.stats.frames');
   await sleep(1000);
@@ -145,9 +164,50 @@ async function run(backend) {
   // ---- memory ----
   const mem = await js(`performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : -1`);
   console.log(`info [${backend}] JS heap ${mem} MB`);
+
+  // Exercise the built library as a second app in the same renderer.
+  const grid = await js(`(async () => {
+    const { createApp, virtualGrid, hitTest, text } = await import('../dist/index.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'position:fixed;inset:0;width:800px;height:480px';
+    document.body.appendChild(canvas);
+    const app = await createApp(canvas, { backend: vellum.backend });
+    let created = 0;
+    const grid = virtualGrid({
+      rows: 1_000_000, columns: 1000, rowHeight: 24, columnWidth: 100,
+      createCell() { created++; return text('', { fontSize: 12, whiteSpace: 'nowrap' }); },
+      bindCell(cell, r, c) { cell.text = r + ':' + c; },
+    });
+    const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+    app.mount(grid.node);
+    await tick();
+    const times = [];
+    for (let i = 1; i <= 120; i++) {
+      grid.scrollToCell(i * 300 + 20, i + 20, 'center');
+      await tick();
+      times.push(app.stats.frameMs);
+    }
+    times.sort((a, b) => a - b);
+    grid.scrollToCell(999999, 999, 'end');
+    await tick();
+    await tick();
+    const hit = hitTest(app.root, 750, 470);
+    const last = hit && grid.positionOf(hit);
+    const frames = app.stats.frames;
+    await new Promise(resolve => setTimeout(resolve, 250));
+    const idle = app.stats.frames - frames;
+    app.destroy();
+    canvas.remove();
+    return { created, last, frames, idle, medianMs: times[60], p95Ms: times[113] };
+  })()`);
+  check(backend, 'billion-cell grid stays bounded and reaches the final cell',
+    grid.created <= 253 && grid.last?.row === 999999 && grid.last.column === 999 &&
+    grid.frames >= 121 && grid.idle === 0, JSON.stringify(grid));
   win.destroy();
 }
 
+// Destroying the first backend's window must not quit before the second suite runs.
+app.on('window-all-closed', () => {});
 app.whenReady().then(async () => {
   try {
     for (const backend of (process.env.VELLUM_E2E_BACKENDS ?? 'webgpu,webgl2').split(',')) await run(backend);

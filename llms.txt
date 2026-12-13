@@ -1,9 +1,9 @@
 # Vellum (vellum-ui)
 
-> GPU-rendered, retained-mode UI framework for Electron. Draws the whole UI on one canvas with WebGPU (WebGL2 fallback): flexbox layout, text, borders, shadows, images, scrolling, animation, keyboard focus, IME text fields and a screen-reader mirror. TypeScript, zero runtime dependencies, ~25 KB gzipped.
+> GPU-rendered, retained-mode UI framework for Electron. Draws the whole UI on one canvas with WebGPU (WebGL2 fallback): flexbox layout (with wrap and aspect ratio), text with selection and copy, borders, shadows, gradients, scale/rotate transforms, images, scrolling, animation, keyboard focus, IME text fields, a screen-reader mirror and a devtools inspector. Optional fine-grained signals with a JSX runtime. TypeScript, zero runtime dependencies.
 
-Install: `npm install https://github.com/splashxmoon/vellum-ui/releases/download/v0.1.0/vellum-ui-0.1.0.tgz`.
-Imports: renderer `import { createApp, view, text, image, textInput, textArea, virtualList, keymap } from 'vellum-ui'`; Electron main process `import { enableGpuAcceleration, gpuWindowOptions, showWhenReady } from 'vellum-ui/electron'`.
+Install: `npm install https://github.com/splashxmoon/vellum-ui/releases/download/v0.2.0/vellum-ui-0.2.0.tgz`.
+Imports: renderer `import { createApp, view, text, image, textInput, textArea, virtualList, virtualGrid, keymap, signal, computed, effect, For, Show, attachInspector } from 'vellum-ui'`; TSX via `"jsxImportSource": "vellum-ui"`; Electron main process `import { enableGpuAcceleration, gpuWindowOptions, showWhenReady } from 'vellum-ui/electron'`.
 
 ## Docs
 
@@ -16,6 +16,10 @@ Imports: renderer `import { createApp, view, text, image, textInput, textArea, v
 - [src/core/style.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/core/style.ts): the `Style` type (all style keys)
 - [src/core/node.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/core/node.ts): `UINode`, `view` / `text` / `image`, `NodeProps`
 - [src/app.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/app.ts): `createApp`, `AppOptions`, `FrameStats`
+- [src/reactive/signal.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/reactive/signal.ts), [bind.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/reactive/bind.ts), [src/jsx-runtime.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/jsx-runtime.ts): signals, For/Show, JSX
+- [src/text/selection.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/text/selection.ts): text selection (`app.selection`)
+- [src/devtools/inspector.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/devtools/inspector.ts): `attachInspector`
+- [src/widgets/virtualGrid.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/widgets/virtualGrid.ts): two-axis virtualization
 - [src/widgets/virtualList.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/widgets/virtualList.ts), [textInput.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/widgets/textInput.ts), [textArea.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/widgets/textArea.ts)
 - [src/electron/main.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/electron/main.ts): main-process helpers
 

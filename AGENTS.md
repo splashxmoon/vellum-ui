@@ -14,7 +14,8 @@ Vellum is a retained-mode UI framework that draws on one `<canvas>` with WebGPU 
 - `view()` is a box, `text()` is text and `image()` is a picture. Styles are typed, CSS-like objects (`Style`).
 - Layout is **flexbox, single line, column by default** (like React Native). Sizes are CSS pixels.
 - Frames happen only when something changes. An idle app renders nothing.
-- Paint-only changes (colours, `opacity`, `translateX/Y`, shadows) skip layout. Prefer them for animation.
+- Paint-only changes (colours, gradients, `opacity`, `translateX/Y`, `scale`, `rotate`, shadows) skip layout. Prefer them for animation.
+- Two styles of code, freely mixed: imperative (`view()`/`text()` plus mutation) or TSX with signals (`jsxImportSource: 'vellum-ui'`, see "Reactivity" below).
 
 ### Skeleton (renderer process)
 
@@ -86,6 +87,38 @@ node.setStyle({ backgroundColor: '#223' }); // merges; only relayouts if a layou
 parent.appendChild(n); parent.insertBefore(n, ref); n.remove(); parent.setChildren([a, b]); // one invalidation
 ```
 
+**Transforms and gradients** (paint-only, hit-tested where drawn)
+```ts
+card.on('pointerenter', () => card.animate({ scale: 1.04 }, { spring: true }));
+card.on('pointerleave', () => card.animate({ scale: 1 }, { spring: true }));
+view({ rotate: 45, transformOrigin: [0, 0] });          // degrees; origin in px or '50%'
+view({ backgroundGradient: { type: 'linear', angle: 135, from: '#8b9bff', to: '#c084fc' } });
+view({ backgroundGradient: { type: 'radial', from: '#fff', to: 'transparent', center: [0.5, 0.3], stops: [0, 0.8] } });
+```
+
+**Wrapping grids**: `view({ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }, tiles)`. Use `aspectRatio: 1` on tiles to keep them square, and `rowGap`/`columnGap` to set the two axes separately.
+
+**Selectable text**: put `userSelect: 'text'` on a container (it inherits). People can drag, double-click and triple-click, then copy with Mod+C or Edit > Copy. In code: `app.selection.text()`, `.clear()`, `.selectNode(node)`.
+
+**Data grids**: `virtualGrid({ rows, columns, rowHeight, columnWidth, createCell, bindCell: (cell, r, c) => {...} })`. It returns `{ node, scrollToCell, refreshCell, positionOf, setSize }` and keeps only on-screen cells.
+
+**Reactivity (TSX)**
+```tsx
+// tsconfig: "jsx": "react-jsx", "jsxImportSource": "vellum-ui"
+const count = signal(0);
+const ui = (
+  <view style={{ gap: 8, backgroundColor: () => (count() > 3 ? '#422' : '#224') }}>
+    <text>Count: {count}</text>
+    <view role="button" tabIndex={0} onClick={() => count.set((c) => c + 1)}><text>Add</text></view>
+    <For each={items} key={(it) => it.id}>{(it, i) => <text>{() => `${i() + 1}. ${it.name}`}</text>}</For>
+  </view>
+);
+createRoot(() => app.mount(ui));
+```
+Components run once. Pass **functions** for anything dynamic (`{count}`, `style={{ x: () => ... }}`). A plain value is read once and never updates. Without JSX, use `bindText(node, fn)`, `bindStyle(node, fn)` and `bindProp(node, key, fn)`.
+
+**Debugging**: `attachInspector(app)` gives Mod+Shift+I box-model highlighting, a computed-style panel and a frame-time HUD.
+
 **Images**: `image('assets/logo.png', { width: 32, height: 32, borderRadius: 6 })`. Under a strict CSP, image URLs must be same-origin.
 
 **Reading frame stats**: `app.stats` (`fps`, `frameMs`, `layoutMs`, `instances`, `drawCalls`, `didLayout`), or `createApp(canvas, { onFrame: (s) => ... })`.
@@ -98,7 +131,12 @@ parent.appendChild(n); parent.insertBefore(n, ref); n.remove(); parent.setChildr
 - **No CSS:** there are no class names or selectors. Share styles as plain objects (`const card: Style = {...}`) and spread them in.
 - **Text styles inherit** (`color`, `fontSize`, `fontFamily`, `fontWeight`, `lineHeight`, `textAlign`, `whiteSpace`). Set them on a container once.
 - **Recycled rows:** in `virtualList`, never store per-item state on row nodes outside `bindRow`.
-- **Not supported:** flex-wrap, grid, mixed-style text runs, rotation and scale, gradients. Use a nested `view` or plain DOM for those.
+- **Reactive values must be functions:** `<text>{count()}</text>` renders once; `<text>{count}</text>` or `{() => ...}` updates.
+- **`For`/`Show` render a wrapper `view`** (a column). Inside a row, give it `style={{ flexDirection: 'row' }}` or the items stack.
+- **An auto-height column wraps only with `maxHeight`.** For a wrapping gallery, use a row with `flexWrap: 'wrap'`.
+- **A style object you pass to `view()`/`text()` belongs to the node.** Change it with `setStyle(...)`, not by mutating the object: in-place edits are not seen.
+- **Never mutate `node.computed`, `node.children` or layout cache arrays.** They may be shared or frozen between nodes. Use `setStyle` and the tree methods.
+- **Not supported:** CSS grid, mixed-style text runs, gradients with more than two stops, skew/3D, filters. Use a nested `view` or plain DOM for those.
 
 ### Testing an app
 
@@ -123,8 +161,10 @@ For end-to-end tests in Electron, expose the app (`window.app = app`) and read `
 | `npm test` / `npm run typecheck` | the two halves |
 | `npm run build` | `tsc` → `dist/` |
 | `npm run dev` | demo in the browser at `http://localhost:5199` |
-| `npm run e2e` | demo driven in real Electron on WebGPU and WebGL2 (19 checks each) |
+| `npm run e2e` | demo driven in real Electron on WebGPU and WebGL2 (20 checks each) |
 | `npm run e2e:notes` | notes example app driven in Electron (13 checks) |
+| `npm run e2e:showcase` | TSX showcase driven in Electron (18 checks: springs, todos, selection + copy, grid) |
+| `VELLUM_E2E_BACKENDS=webgl2 npm run e2e` | one backend only (on some macOS sandboxes the second Electron child can't start) |
 | `npm run bench` | Vellum vs DOM benchmark (about 15–20 min); writes `bench/results/latest.json` |
 
 Use npm only. Never add another lockfile.
@@ -134,15 +174,19 @@ Use npm only. Never add another lockfile.
 | File | Role |
 |---|---|
 | `src/core/node.ts` | `UINode`, factories, style resolution (`resolveStyles`), dirty flags, paint-cache fields |
+| `src/core/affine.ts` | 2D affine maths and `localTransform` (scale/rotate about an origin) |
 | `src/core/style.ts` | `Style` type, `LAYOUT_KEYS`, `INHERITED_KEYS`, colour parsing |
 | `src/layout/flex.ts` | flexbox engine with a cross-frame measure cache |
 | `src/text/text.ts`, `src/text/atlas.ts` | line breaking, measuring, glyph atlas (Canvas2D raster, shelf packing, grow/evict) |
-| `src/render/drawlist.ts` | tree → `Float32Array` of 28-float quads, culling, scrollbars. **Pure, no GPU calls.** |
+| `src/render/drawlist.ts` | tree → `Float32Array` of 36-float quads (incl. transform), culling, gradients, selection highlight, scrollbars. **Pure, no GPU calls.** |
 | `src/render/shaders.ts` | the one SDF shader, in **both** WGSL and GLSL ES 3.0 |
 | `src/render/webgpu.ts`, `src/render/webgl2.ts` | the two backends |
 | `src/input/events.ts` | hit testing, pointer/keyboard/focus, scrolling, `keymap` |
 | `src/input/textbridge.ts` | hidden native input/textarea for IME and clipboard |
-| `src/widgets/*` | `virtualList`, `textInput`, `textArea` |
+| `src/widgets/*` | `virtualList`, `virtualGrid`, `textInput`, `textArea` |
+| `src/text/selection.ts` | `TextSelection`: caret hit-testing, word/node selection, copy text |
+| `src/reactive/*`, `src/jsx-runtime.ts` | signals, effects, ownership, `For`/`Index`/`Show`, the JSX runtime |
+| `src/devtools/inspector.ts` | `attachInspector` overlay and HUD |
 | `src/a11y.ts` | invisible DOM mirror for screen readers |
 | `src/app.ts` | `createApp`, the frame loop, context-loss recovery |
 | `src/electron/main.ts` | main-process helpers (no renderer code) |
@@ -154,13 +198,15 @@ Use npm only. Never add another lockfile.
 3. **Every invalidation marks the node.** Style changes go through `_markStyleDirty()` (which flags ancestors so `resolveStyles` can skip clean subtrees). Geometry changes go through `_markLayoutDirty()` (which walks to the root). Paint-only geometry changes (translate, opacity, shadow) go through `_markInkDirty()`. Adding a new style key? Add it to `LAYOUT_KEYS` if it affects layout, or to `INK_KEYS` in `node.ts` if it moves or grows what is drawn.
 4. **Incremental equals fresh.** `tests/fuzz.test.ts` (layout) and `tests/culling.test.ts` (draw list, painted flags, hit testing, style resolution) compare incremental results against a from-scratch build over hundreds of random mutations. If you touch caching, these must stay green; extend them for new cached state.
 5. **Idle means zero frames.** `App.frame` returns immediately on a keep-alive tick with nothing dirty. The e2e suite asserts "0 frames in 1.5 s".
-6. **Geometry fields start as doubles.** `UINode` initializes geometry fields to `-0` (`D0`), not `0`. Fields that start as small integers and later hold fractions make V8 migrate every node's shape, which measured about 4× slower on a first paint of 70k nodes. Keep that for new numeric fields that will hold fractions.
+6. **Geometry fields start as doubles.** `UINode` initializes geometry fields to `-0` (`D0`), not `0`. Fields that start as small integers and later hold fractions make V8 migrate every node's shape, which measured about 4× slower on a first paint of 70k nodes. Keep that for new numeric fields that will hold fractions. (Making them "tagged" instead saves memory but brought the slow first paint back: measured and reverted.)
+7. **Per-node memory is a feature.** A 70k-node tree costs about 1.1 KB per node, and new fields cost 70k × their size. Prefer shared frozen defaults (`NO_CHILDREN`, `NO_STYLE`, `NO_NUMS`, `NO_RECT`) with copy-on-write, or lazily allocated objects. Layout cache arrays are interned and immutable (replace, never `push` or `length = 0`). `computed` may be the node's own style object or a shared inherited subset, so it is read-only.
+8. **Transforms everywhere.** Anything that maps screen points to nodes goes through `toLayout(node, x, y)` (events.ts). Anything that culls compares screen-space clips against `boundsOf(transform, rect)`. `node.abs` is in untransformed layout space.
 
 ### Testing conventions
 
 - Tests live in `tests/*.test.ts` and use helpers from `tests/helpers.ts`. `MonospaceMeasurer(0.5)` gives 7 px per character at 14 px with 18 px lines, so text sizes are predictable.
 - A list of many fixed-height children in a bounded parent gets squeezed by `flexShrink` (that's correct). Make it a scroll container or use `flexShrink: 0` in the test.
-- `examples/notes` is the dogfood app and imports only from `../../src/index.js`. After changing a public API, check that it still typechecks, and run `npm run e2e:notes`.
+- `examples/notes` (imperative) and `examples/showcase` (TSX + signals) are the dogfood apps and import only from `../../src/index.js`. After changing a public API, check that it still typechecks, and run `npm run e2e:notes`.
 
 ### Before you finish a change
 
