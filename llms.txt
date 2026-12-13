@@ -1,0 +1,26 @@
+# Vellum (vellum-ui)
+
+> GPU-rendered, retained-mode UI framework for Electron. Draws the whole UI on one canvas with WebGPU (WebGL2 fallback): flexbox layout, text, borders, shadows, images, scrolling, animation, keyboard focus, IME text fields and a screen-reader mirror. TypeScript, zero runtime dependencies, ~25 KB gzipped.
+
+Install: `npm install https://github.com/splashxmoon/vellum-ui/releases/download/v0.1.0/vellum-ui-0.1.0.tgz`.
+Imports: renderer `import { createApp, view, text, image, textInput, textArea, virtualList, keymap } from 'vellum-ui'`; Electron main process `import { enableGpuAcceleration, gpuWindowOptions, showWhenReady } from 'vellum-ui/electron'`.
+
+## Docs
+
+- [README](https://github.com/splashxmoon/vellum-ui/blob/main/README.md): what it is, measured performance vs DOM, install, 5-file quick start, guide
+- [AGENTS.md](https://github.com/splashxmoon/vellum-ui/blob/main/AGENTS.md): for coding agents. Recipes, pitfalls, invariants, commands
+
+## API source (typed)
+
+- [src/index.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/index.ts): every public export
+- [src/core/style.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/core/style.ts): the `Style` type (all style keys)
+- [src/core/node.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/core/node.ts): `UINode`, `view` / `text` / `image`, `NodeProps`
+- [src/app.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/app.ts): `createApp`, `AppOptions`, `FrameStats`
+- [src/widgets/virtualList.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/widgets/virtualList.ts), [textInput.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/widgets/textInput.ts), [textArea.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/widgets/textArea.ts)
+- [src/electron/main.ts](https://github.com/splashxmoon/vellum-ui/blob/main/src/electron/main.ts): main-process helpers
+
+## Examples
+
+- [examples/demo/main.ts](https://github.com/splashxmoon/vellum-ui/blob/main/examples/demo/main.ts): dashboard, animations, 100k-row list
+- [examples/notes/main.ts](https://github.com/splashxmoon/vellum-ui/blob/main/examples/notes/main.ts): notes app on the public API (textArea, keymap, virtualList)
+- [examples/electron/main.mjs](https://github.com/splashxmoon/vellum-ui/blob/main/examples/electron/main.mjs): Electron launcher

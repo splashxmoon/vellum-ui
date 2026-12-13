@@ -1,0 +1,181 @@
+import type { UINode } from '../core/node.js';
+import { parseColor, type ColorInput, type RGBA, type Style } from '../core/style.js';
+
+export type Easing = (t: number) => number;
+
+export const easings = {
+  linear: (t: number) => t,
+  easeInCubic: (t: number) => t * t * t,
+  easeOutCubic: (t: number) => 1 - (1 - t) ** 3,
+  easeInOutCubic: (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2),
+  easeOutBack: (t: number) => {
+    const c1 = 1.70158, c3 = c1 + 1;
+    return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2;
+  },
+} satisfies Record<string, Easing>;
+
+export interface TweenOptions {
+  duration?: number;
+  delay?: number;
+  easing?: Easing | keyof typeof easings;
+}
+
+export interface SpringOptions {
+  spring: { stiffness?: number; damping?: number; mass?: number } | true;
+  delay?: number;
+}
+
+export type AnimateOptions = TweenOptions | SpringOptions;
+
+const COLOR_KEYS = new Set<keyof Style>(['backgroundColor', 'borderColor', 'color', 'shadowColor']);
+const NUMBER_DEFAULTS: Partial<Record<keyof Style, number>> = { opacity: 1 };
+
+/** Style keys whose values can be interpolated. */
+export type AnimatableStyle = Pick<Style,
+  'opacity' | 'translateX' | 'translateY' | 'width' | 'height' | 'left' | 'top' | 'right' | 'bottom'
+  | 'borderRadius' | 'borderWidth' | 'shadowBlur' | 'shadowOffsetX' | 'shadowOffsetY' | 'shadowSpread'
+  | 'gap' | 'flexGrow' | 'fontSize' | 'backgroundColor' | 'borderColor' | 'color' | 'shadowColor'>;
+
+interface Track {
+  key: keyof Style;
+  color: boolean;
+  from: number[];
+  to: number[];
+  value: number[];
+  velocity: number[];
+  start: number;
+  delay: number;
+  duration: number;
+  easing: Easing;
+  spring: { stiffness: number; damping: number; mass: number } | null;
+  lastTime: number;
+  resolve: (finished: boolean) => void;
+}
+
+function toVector(key: keyof Style, v: unknown, color: boolean): number[] | null {
+  if (color) {
+    const c = parseColor(v as ColorInput | undefined);
+    return [c[0], c[1], c[2], c[3]];
+  }
+  if (v === undefined) return [NUMBER_DEFAULTS[key] ?? 0];
+  if (typeof v === 'number') return [v];
+  if (Array.isArray(v) && v.every((x) => typeof x === 'number')) return v as number[];
+  return null; // 'auto', percentages: cannot interpolate
+}
+
+function fromVector(t: Track, v: number[]): unknown {
+  if (t.color) return [v[0], v[1], v[2], v[3]] as RGBA;
+  if (t.from.length === 1 && t.to.length === 1) return v[0];
+  return [...v];
+}
+
+/**
+ * Drives tweens and springs on style properties. The App ticks it every frame while
+ * anything is running, so an idle UI costs nothing.
+ */
+export class Animator {
+  private tracks = new Map<UINode, Map<keyof Style, Track>>();
+
+  get active(): boolean {
+    return this.tracks.size > 0;
+  }
+
+  /** Animate style values on a node. Resolves true when finished, false if interrupted. */
+  animate(node: UINode, to: AnimatableStyle, opts: AnimateOptions = {}, now = performance.now()): Promise<boolean> {
+    const promises: Promise<boolean>[] = [];
+    const immediate: Partial<Style> = {};
+    let byKey = this.tracks.get(node);
+    for (const k in to) {
+      const key = k as keyof Style;
+      const color = COLOR_KEYS.has(key);
+      const target = toVector(key, (to as Style)[key], color);
+      const prev = byKey?.get(key);
+      const from = prev ? prev.value : toVector(key, node.style[key], color);
+      if (!target || !from || from.length !== target.length) {
+        (immediate as Record<string, unknown>)[key] = (to as Style)[key];
+        continue;
+      }
+      let spring: Track['spring'] = null;
+      let duration = 300, easing: Easing = easings.easeOutCubic;
+      if ('spring' in opts) {
+        const sp = opts.spring === true ? {} : opts.spring;
+        spring = { stiffness: sp.stiffness ?? 170, damping: sp.damping ?? 26, mass: sp.mass ?? 1 };
+      } else {
+        duration = opts.duration ?? 300;
+        easing = typeof opts.easing === 'function' ? opts.easing : easings[opts.easing ?? 'easeOutCubic'];
+      }
+      if (prev) prev.resolve(false);
+      if (!byKey) this.tracks.set(node, (byKey = new Map()));
+      promises.push(new Promise<boolean>((resolve) => {
+        byKey!.set(key, {
+          key, color, from: [...from], to: target, value: [...from],
+          velocity: prev?.spring && spring ? [...prev.velocity] : from.map(() => 0),
+          start: now, delay: opts.delay ?? 0, duration, easing, spring, lastTime: now, resolve,
+        });
+      }));
+    }
+    if (Object.keys(immediate).length) node.setStyle(immediate);
+    return Promise.all(promises).then((r) => r.every(Boolean));
+  }
+
+  /** Stop animations on a node (all keys, or the given ones), leaving values where they are. */
+  stop(node: UINode, keys?: (keyof Style)[]): void {
+    const byKey = this.tracks.get(node);
+    if (!byKey) return;
+    for (const [k, t] of byKey) {
+      if (!keys || keys.includes(k)) { t.resolve(false); byKey.delete(k); }
+    }
+    if (byKey.size === 0) this.tracks.delete(node);
+  }
+
+  /** Advance every animation to `now` (ms). Returns true while anything is still running. */
+  tick(now: number): boolean {
+    for (const [node, byKey] of this.tracks) {
+      const patch: Record<string, unknown> = {};
+      for (const [key, t] of byKey) {
+        const done = t.spring ? stepSpring(t, now) : stepTween(t, now);
+        patch[key] = fromVector(t, t.value);
+        if (done) { byKey.delete(key); t.resolve(true); }
+      }
+      node.setStyle(patch as Partial<Style>);
+      if (byKey.size === 0) this.tracks.delete(node);
+    }
+    return this.active;
+  }
+}
+
+function stepTween(t: Track, now: number): boolean {
+  const elapsed = now - t.start - t.delay;
+  if (elapsed < 0) return false;
+  const p = t.duration <= 0 ? 1 : Math.min(1, elapsed / t.duration);
+  const e = t.easing(p);
+  for (let i = 0; i < t.value.length; i++) t.value[i] = t.from[i] + (t.to[i] - t.from[i]) * e;
+  if (p >= 1) { t.value = [...t.to]; return true; }
+  return false;
+}
+
+const SPRING_STEP = 1000 / 240;
+
+function stepSpring(t: Track, now: number): boolean {
+  if (now - t.start < t.delay) { t.lastTime = now; return false; }
+  const { stiffness: k, damping: c, mass: m } = t.spring!;
+  // Fixed substeps keep the integration stable at any frame rate; cap catch-up after a stall.
+  let dt = Math.min(now - t.lastTime, 64);
+  t.lastTime = now;
+  while (dt > 0) {
+    const h = Math.min(dt, SPRING_STEP) / 1000;
+    for (let i = 0; i < t.value.length; i++) {
+      const a = (-k * (t.value[i] - t.to[i]) - c * t.velocity[i]) / m;
+      t.velocity[i] += a * h;
+      t.value[i] += t.velocity[i] * h;
+    }
+    dt -= SPRING_STEP;
+  }
+  let settled = true;
+  for (let i = 0; i < t.value.length; i++) {
+    const scale = Math.max(1e-3, Math.abs(t.to[i] - t.from[i]));
+    if (Math.abs(t.value[i] - t.to[i]) > scale * 1e-3 || Math.abs(t.velocity[i]) > scale * 1e-2) settled = false;
+  }
+  if (settled) { t.value = [...t.to]; t.velocity = t.velocity.map(() => 0); }
+  return settled;
+}

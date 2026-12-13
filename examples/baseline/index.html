@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Baseline: plain DOM + CSS (no GPU renderer)</title>
+<style>
+  :root { --bg:#0b0d12; --panel:#12151d; --panelHi:#171b25; --line:#232838; --text:#e6e9f2; --muted:#8a91a6; --accent:#7c8cff; --good:#4ade80; --warn:#fbbf24; --bad:#f87171; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px system-ui, -apple-system, sans-serif; overflow: hidden; }
+  .app { display: flex; height: 100vh; }
+  aside { width: 220px; background: var(--panel); padding: 16px; display: flex; flex-direction: column; gap: 4px; border-right: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 4px 18px; }
+  .logo { width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg,#7c8cff,#f472b6); display:grid; place-items:center; font-weight:700; color:#fff; }
+  .brand b { display:block; font-size: 16px; } .brand small { color: var(--muted); font-size: 11px; }
+  nav div { padding: 9px 12px; border-radius: 8px; cursor: pointer; }
+  nav div:hover { background: #1a1f2b; } nav div.on { background: #222842; }
+  .grow { flex: 1; }
+  .badge { display:flex; align-items:center; gap:8px; padding:10px; border-radius:8px; background:#161a24; border:1px solid var(--line); font-weight:600; font-size:12px; }
+  .dot { width:8px; height:8px; border-radius:50%; background: var(--warn); }
+  main { flex: 1; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .head { display:flex; justify-content: space-between; align-items: center; }
+  h1 { font-size: 22px; margin: 0 0 4px; } .sub { color: var(--muted); font-size: 13px; }
+  .btn { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panelHi); color: var(--text); font: 600 13px system-ui; cursor: pointer; }
+  .btn:hover { background: #1e2330; } .btn.primary { background: var(--accent); color:#0b0d12; border-color: var(--accent); }
+  .row { display: flex; gap: 12px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .label { color: var(--muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .02em; }
+  .stat { flex: 1; } .stat .v { font-size: 22px; font-weight: 700; margin-top: 6px; }
+  .eq { flex: 3; display: flex; flex-direction: column; gap: 10px; }
+  .bars { flex: 1; display: flex; gap: 4px; align-items: flex-end; }
+  .track { flex: 1; height: 150px; background: #1a1e29; border-radius: 3px; overflow: hidden; display: flex; align-items: flex-end; }
+  .bar { width: 100%; border-radius: 3px; height: 70%; transition: height 180ms cubic-bezier(.2,.8,.2,1); }
+  .cards { flex: 2; display: flex; flex-direction: column; gap: 10px; }
+  .cardrow { display: flex; gap: 10px; flex: 1; }
+  .card { flex: 1; padding: 14px; gap: 8px; border-radius: 10px; background: var(--panelHi); border: 1px solid var(--line); display: flex; flex-direction: column; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.45); transition: transform 200ms, box-shadow 200ms, border-color 200ms; }
+  .card:hover { transform: translateY(-4px); box-shadow: 0 10px 22px rgba(0,0,0,.45); border-color: #3a4260; }
+  .card .t { display:flex; align-items:center; gap:8px; font-weight:600; } .card p { color: var(--muted); font-size: 12px; line-height: 17px; margin: 0; }
+  .sw { width:10px; height:10px; border-radius:50%; }
+  .list { flex: none; height: 460px; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+  .filter { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: #0e1118; color: var(--text); font: 13px system-ui; }
+  .scroll { flex: 1; overflow-y: auto; position: relative; }
+  .spacer { position: relative; }
+  .r { position: absolute; left: 0; right: 0; height: 32px; display: flex; align-items: center; gap: 12px; padding: 0 12px; border-radius: 6px; }
+  .r:nth-child(odd) { background: #141823; }
+  .r span { font-size: 12px; } .n { width: 52px; color: var(--muted); } .h { flex: 1; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ms { width: 50px; text-align: right; color: var(--muted); }
+  .st { width: 90px; display:flex; align-items:center; gap:6px; } .st i { width:8px; height:8px; border-radius:50%; display:inline-block; }
+
+  .tiles { display: grid; grid-template-columns: repeat(40, 1fr); gap: 3px; }
+  .tile { height: 18px; border-radius: 3px; background: #1a1e29; transition: transform 160ms, background-color 160ms; }
+  .tile:hover { transform: scale(1.6); z-index: 2; }
+  .prose { flex: 1; overflow-y: auto; font-size: 13px; line-height: 18px; color: #c4c9d8; }
+  .prose p { margin: 0 0 10px; }
+  .field { display:flex; gap:8px; align-items:center; }
+  .field input { flex:1; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: #0e1118; color: var(--text); font: 13px system-ui; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand"><div class="logo">V</div><div><b>Vellum</b><small>GPU UI for Electron</small></div></div>
+    <nav id="nav"></nav>
+    <div class="grow"></div>
+    <div class="badge"><span class="dot" id="dot"></span><span id="backend">DOM backend (no GPU)</span></div>
+  </aside>
+  <main>
+    <div class="head">
+      <div><h1>Renderer overview</h1><div class="sub">Same screen as the Vellum demo, drawn with ordinary DOM and CSS.</div></div>
+      <div class="row"><button class="btn" id="shuffle">Shuffle colours</button><button class="btn primary" id="eqBtn">Animate bars</button></div>
+    </div>
+    <div class="row" id="stats"></div>
+    <div class="row" >
+      <div class="panel eq"><div class="label">Paint-only animation · 48 bars</div><div class="bars" id="bars"></div></div>
+      <div class="panel cards"><div class="label">Hover a card · CSS transitions</div>
+        <div class="cardrow">
+          <div class="card"><div class="t"><span class="sw" style="background:#7c8cff"></span>SDF boxes</div><p>Rounded corners, borders and soft shadows, all done by the browser's compositor.</p></div>
+          <div class="card"><div class="t"><span class="sw" style="background:#f472b6"></span>Glyph atlas</div><p>Text laid out and painted by the browser on every change.</p></div>
+          <div class="card"><div class="t"><span class="sw" style="background:#34d399"></span>Idle = 0 GPU</div><p>Idle does not mean zero work here; the DOM still runs style and layout.</p></div>
+        </div>
+      </div>
+    </div>
+    <div class="row" style="min-height:260px">
+      <div class="panel" style="flex:2;display:flex;flex-direction:column;gap:10px">
+        <div class="head"><div class="label">1,200 tiles · hover scales · stress colours</div><button class="btn" id="stress">Stress colours</button></div>
+        <div class="tiles" id="tiles"></div>
+      </div>
+      <div class="panel" style="flex:1;display:flex;flex-direction:column;gap:10px;min-width:0">
+        <div class="label">Wrapped text · scroll panel</div>
+        <div class="prose" id="prose"></div>
+        <div class="field"><input id="field" placeholder="Type here…" /><button class="btn primary">Send</button><button class="btn">Clear</button></div>
+      </div>
+    </div>
+    <div class="panel list">
+      <div class="head"><div class="label">100,000 rows · virtualized in JS</div><div class="label">Plain DOM rows</div></div>
+      <input class="filter" id="filter" placeholder="Filter 100,000 hosts…" />
+      <div class="scroll" id="scroll"><div class="spacer" id="spacer"></div></div>
+    </div>
+  </main>
+</div>
+<script>
+const C = { good:'#4ade80', warn:'#fbbf24', bad:'#f87171' };
+const ROWS = 100000, RH = 32, OVER = 4;
+const STATES = [['healthy', C.good], ['degraded', C.warn], ['down', C.bad]];
+const hostOf = i => `gpu-node-${((i * 2654435761) % 1000003).toString(16)}.cluster.local`;
+const stateOf = i => STATES[(i * 7 + (i >> 3)) % 11 === 0 ? 2 : (i * 13) % 7 === 0 ? 1 : 0];
+const HOSTS = Array.from({ length: ROWS }, (_, i) => hostOf(i));
+let matches = null;
+
+document.getElementById('nav').innerHTML = ['Overview','Renderer','Layout','Animation','Input','Settings'].map((n,i)=>`<div class="${i?'':'on'}">${n}</div>`).join('');
+
+// stats
+const labels = ['Frame rate','CPU frame','Quads','Draw calls','Frames drawn'];
+document.getElementById('stats').innerHTML = labels.map(l=>`<div class="panel stat"><div class="label">${l}</div><div class="v">—</div></div>`).join('');
+const statVals = [...document.querySelectorAll('.stat .v')];
+let frames = 0, last = performance.now(), fpsAcc = 0, fpsN = 0;
+function tick(now) {
+  frames++;
+  const dt = now - last; last = now;
+  if (dt > 0 && dt < 250) { fpsAcc += 1000 / dt; fpsN++; }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+setInterval(() => {
+  const fps = fpsN ? Math.round(fpsAcc / fpsN) : 0; fpsAcc = 0; fpsN = 0;
+  const t0 = performance.now(); const count = document.querySelectorAll('.r').length;
+  statVals[0].textContent = fps + ' fps';
+  statVals[1].textContent = (performance.now() - t0).toFixed(2) + ' ms';
+  statVals[2].textContent = (count * 8).toLocaleString();
+  statVals[3].textContent = '—';
+  statVals[4].textContent = frames.toLocaleString();
+}, 500);
+
+// bars
+const BARS = 48, bars = [];
+const barsEl = document.getElementById('bars');
+for (let i = 0; i < BARS; i++) {
+  const hue = 230 + (i / BARS) * 100;
+  const tr = document.createElement('div'); tr.className = 'track';
+  const b = document.createElement('div'); b.className = 'bar';
+  b.style.background = `hsl(${hue} 75% 65%)`;
+  tr.appendChild(b); barsEl.appendChild(tr); bars.push(b);
+}
+let timer = null, t = 0;
+function step() {
+  t += 0.35;
+  bars.forEach((b, i) => {
+    const level = 0.15 + 0.85 * Math.abs(Math.sin(t + i * 0.32) * Math.cos(t * 0.6 + i * 0.07)) * (0.6 + Math.random() * 0.4);
+    b.style.height = (level * 100) + '%';
+  });
+}
+document.getElementById('eqBtn').onclick = (e) => {
+  if (timer) { clearInterval(timer); timer = null; bars.forEach(b => b.style.height = '70%'); e.target.textContent = 'Animate bars'; }
+  else { step(); timer = setInterval(step, 140); e.target.textContent = 'Stop bars'; }
+};
+
+// swatch shuffle
+const palette = ['#7c8cff','#f472b6','#34d399','#fbbf24','#60a5fa','#f87171'];
+document.getElementById('shuffle').onclick = () => {
+  document.querySelectorAll('.sw').forEach(s => s.style.background = palette[Math.floor(Math.random() * palette.length)]);
+};
+
+// virtual list (plain DOM, same windowing idea as the demo)
+const scroll = document.getElementById('scroll'), spacer = document.getElementById('spacer');
+const filter = document.getElementById('filter');
+const pool = [];
+function rowEl() {
+  const r = document.createElement('div'); r.className = 'r';
+  r.innerHTML = '<span class="n"></span><span class="h"></span><span class="ms"></span><span class="st"><i></i><span></span></span>';
+  spacer.appendChild(r); return r;
+}
+function render() {
+  const n = matches ? matches.length : ROWS;
+  spacer.style.height = (n * RH) + 'px';
+  const vh = scroll.clientHeight;
+  const want = Math.min(n, Math.ceil(vh / RH) + 1 + OVER * 2);
+  while (pool.length < want) pool.push(rowEl());
+  const first = Math.max(0, Math.min(n - want, Math.floor(scroll.scrollTop / RH) - OVER));
+  for (let k = 0; k < pool.length; k++) {
+    const r = pool[k];
+    if (k >= want) { r.style.display = 'none'; continue; }
+    const idx = matches ? matches[first + k] : first + k;
+    r.style.display = 'flex'; r.style.top = ((first + k) * RH) + 'px';
+    const [state, color] = stateOf(idx);
+    r.children[0].textContent = String(idx + 1).padStart(6, '0');
+    r.children[1].textContent = HOSTS[idx];
+    r.children[2].textContent = `${8 + ((idx * 37) % 92)} ms`;
+    r.children[3].children[0].style.background = color;
+    r.children[3].children[1].textContent = state;
+    r.children[3].children[1].style.color = color;
+  }
+}
+scroll.addEventListener('scroll', render);
+window.addEventListener('resize', render);
+filter.addEventListener('input', () => {
+  const q = filter.value.trim().toLowerCase();
+  matches = q ? Array.from({ length: ROWS }, (_, i) => i).filter(i => HOSTS[i].includes(q)) : null;
+  scroll.scrollTop = 0; render();
+});
+render();
+
+// extra components: tile grid, wrapped text, input + buttons
+const tiles = [];
+const tilesEl = document.getElementById('tiles');
+for (let i = 0; i < 1200; i++) { const d = document.createElement('div'); d.className = 'tile'; tilesEl.appendChild(d); tiles.push(d); }
+let stressTimer = null;
+document.getElementById('stress').onclick = (e) => {
+  if (stressTimer) { clearInterval(stressTimer); stressTimer = null; e.target.textContent = 'Stress colours'; return; }
+  e.target.textContent = 'Stop stress';
+  stressTimer = setInterval(() => {
+    const k = Math.floor(Math.random() * 1200);
+    tiles.forEach((d, i) => { d.style.background = `hsl(${(i * 3 + k) % 360} 70% 55%)`; });
+  }, 100);
+};
+const prose = document.getElementById('prose');
+const words = 'the quick layout pass measures every line then wraps it to the panel width and paints glyphs one run at a time'.split(' ');
+prose.innerHTML = Array.from({ length: 60 }, (_, p) => '<p>' + Array.from({ length: 40 + (p * 7) % 30 }, (_, w) => words[(p * 13 + w) % words.length]).join(' ') + '.</p>').join('');
+</script>
+</body>
+</html>

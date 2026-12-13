@@ -1,0 +1,376 @@
+# Vellum
+
+**GPU-rendered UI for Electron.** Vellum draws your whole interface on one `<canvas>` with WebGPU (falling back to WebGL2): flexbox layout, text, rounded corners, borders, shadows, images, scrolling, animation, keyboard focus and screen-reader support, in about 25 KB gzipped with zero runtime dependencies.
+
+It is for the parts of an Electron app where the DOM gets in the way: dashboards that animate hundreds of things at once, huge lists, live data, anything where you want every frame to cost a millisecond or two.
+
+```ts
+import { createApp, view, text } from 'vellum-ui';
+
+const app = await createApp(document.querySelector('canvas')!);
+app.mount(
+  view({ padding: 24, gap: 12, backgroundColor: '#12151d', borderRadius: 12 }, [
+    text('Hello from the GPU', { color: '#fff', fontSize: 28 }),
+  ]),
+);
+```
+
+- **Fast:** one draw call for most screens. Each frame only touches what changed and what is on screen. When nothing moves, it renders nothing (0 frames, 0 CPU).
+- **Light:** about 25 KB gzipped, no dependencies, and an idle app costs nothing.
+- **Smooth:** animations of position, opacity and colour skip layout entirely (about 0.2–0.3 ms of CPU per frame). Springs and tweens are built in.
+- **Real app plumbing:** hit testing, hover/press/focus styles, Tab order and focus rings, keyboard shortcuts, wheel and scrollbar scrolling, and native IME/clipboard/undo text fields. An invisible DOM mirror lets screen readers see named buttons, text and fields.
+- **Tested:** about 80 unit tests, including randomized checks that incremental layout and cached culling match a from-scratch build. End-to-end suites drive real Electron windows with OS input on both backends.
+
+---
+
+## Performance: Vellum vs plain DOM
+
+Measured in Electron 45 (Chromium 156) on an Apple M5 Max, macOS, 75 Hz display, WebGPU backend. The benchmark is a separate suite (`npm run bench`). Both sides render the same scene pixel for pixel (screenshots are diffed). Every run is a fresh Electron process. Figures are medians of 3 runs, and frame rates were cross-checked against frames the GPU process actually drew. Raw data and screenshots are in [`bench/results/`](bench/results).
+
+Two scenes:
+- **tiles2k:** 2,000 rounded, bordered, shadowed cards that all move every frame.
+- **list10k:** a 10,000-row scroll view with 7 nodes per row (70k nodes, not virtualized), scrolled every frame.
+
+**Animating many things (tiles2k)**
+
+| | DOM (`will-change`) | DOM (no `will-change`) | **Vellum** |
+|---|--:|--:|--:|
+| Max frame rate, uncapped | 10.4 fps | 163.9 fps | **764 fps** |
+| At 75 Hz: CPU per frame (renderer + GPU process) | 245 ms (can't hold 75 fps: 10.7 fps) | 9.5 ms | **3.3 ms** |
+| At 75 Hz: renderer main thread per frame | 95 ms | 5.9 ms | **2.1 ms** |
+| At 75 Hz: frames over 16.7 ms | 42 of 42 | 0 | **0** |
+
+At equal frame rate, Vellum uses about **3× less CPU** than the best DOM version and holds 75 fps where the `will-change` version manages 10.
+
+**Scrolling a huge non-virtualized list (list10k)**
+
+| | DOM | **Vellum** |
+|---|--:|--:|
+| Max frame rate, uncapped | **3,056 fps** | 1,502 fps |
+| At 75 Hz: CPU per frame | **2.0 ms** | 2.6 ms |
+| At 75 Hz: frames over 16.7 ms | 0 | 0 |
+| DOM nodes in the page | 110,020 | **230** |
+
+Both are smooth at 75 Hz with headroom of 20× or more. Vellum culls everything offscreen, so scrolling costs about 0.4–0.6 ms of JS per frame no matter how long the list is.
+
+**Startup (list10k content, paced)**
+
+| | DOM | Vellum |
+|---|--:|--:|
+| First frame, from script start | **150 ms** | 178 ms |
+| JS heap after GC | **0.9 MB** | 66.9 MB |
+| Renderer process footprint | 120 MB | **110 MB** |
+
+**Idle:** Vellum renders **0 frames** while nothing changes (asserted by the e2e suite).
+
+**Where DOM still wins, honestly:**
+- **Scrolling a giant non-virtualized list:** Chromium's compositor scrolls DOM about 2× faster at the uncapped limit and with about 25% less CPU at 75 Hz. Both stay far under the frame budget. For thousands of rows, use Vellum's `virtualList` (it keeps only on-screen rows alive).
+- **Startup:** about 28 ms slower to the first frame for 70k nodes, because Vellum builds and lays out its own tree in JS.
+- **JS heap:** every Vellum node is a JS object (about 1 KB each), so 70k nodes cost about 67 MB of heap, against under 1 MB for DOM (which keeps its nodes in C++). The renderer's total footprint is similar, but the GPU process footprint is higher with WebGPU (305–380 MB vs 200–300 MB).
+- **Text-heavy static content:** text selection, rich inline text, find-in-page and native form controls are DOM features Vellum doesn't replicate.
+
+Rule of thumb: use Vellum where things **move** (animation, live data, large virtualized lists, canvases full of widgets). Keep plain DOM for static, text-heavy content like documents, forms and settings pages. Both can live in the same window.
+
+---
+
+## Install
+
+Vellum needs **Electron 30+** (or any Chromium-based page with WebGPU or WebGL2) and a bundler that understands ES modules, such as [Vite](https://vite.dev).
+
+**From the prebuilt release (fastest, nothing to compile):**
+
+```sh
+npm install https://github.com/splashxmoon/vellum-ui/releases/download/v0.1.0/vellum-ui-0.1.0.tgz
+```
+
+**From source** (to hack on Vellum or run the demos):
+
+```sh
+git clone https://github.com/splashxmoon/vellum-ui.git
+cd vellum-ui
+npm install
+npm run electron     # builds, then opens the demo app
+npm run build        # dist/ (to link into your app: npm install ../vellum-ui)
+```
+
+---
+
+## Quick start: a new Electron app in 5 files
+
+```sh
+mkdir my-app && cd my-app
+npm init -y
+npm install https://github.com/splashxmoon/vellum-ui/releases/download/v0.1.0/vellum-ui-0.1.0.tgz
+npm install -D electron vite typescript
+```
+
+**`package.json`** (add these fields):
+
+```json
+{
+  "type": "module",
+  "main": "electron/main.mjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build --base ./",
+    "start": "vite build --base ./ && electron ."
+  }
+}
+```
+
+**`electron/main.mjs`**, the main process:
+
+```js
+import { app, BrowserWindow } from 'electron';
+import { enableGpuAcceleration, gpuWindowOptions, showWhenReady } from 'vellum-ui/electron';
+
+enableGpuAcceleration(app); // before app is ready
+
+app.whenReady().then(() => {
+  const win = new BrowserWindow(gpuWindowOptions({ width: 1100, height: 760 }));
+  showWhenReady(win);
+  if (process.env.VITE_DEV_URL) win.loadURL(process.env.VITE_DEV_URL);
+  else win.loadFile('dist/index.html');
+});
+app.on('window-all-closed', () => app.quit());
+```
+
+**`index.html`**, a full-window canvas:
+
+```html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'" />
+    <title>My Vellum app</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0b0d12; overflow: hidden; }
+      #ui { display: block; width: 100vw; height: 100vh; touch-action: none; }
+    </style>
+  </head>
+  <body>
+    <canvas id="ui"></canvas>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
+```
+
+**`src/main.ts`**, the UI:
+
+```ts
+import { createApp, text, view, virtualList } from 'vellum-ui';
+
+async function main() {
+  const canvas = document.getElementById('ui') as HTMLCanvasElement;
+  const app = await createApp(canvas, { background: '#0b0d12', rootStyle: { padding: 24, gap: 16 } });
+
+  let clicks = 0;
+  const label = text('Clicked 0 times', { color: '#e6e9f2', fontSize: 16 });
+  const button = view(
+    { padding: [10, 16, 10, 16], borderRadius: 8, backgroundColor: '#7c8cff', alignSelf: 'start', cursor: 'pointer' },
+    [text('Click me', { color: '#fff', fontWeight: 'bold' })],
+    {
+      role: 'button', tabIndex: 0,
+      hover: { backgroundColor: '#95a2ff' },
+      onClick: () => {
+        label.text = `Clicked ${++clicks} times`;
+        button.animate({ translateY: -4 }, { spring: true }).then(() => button.animate({ translateY: 0 }, { spring: true }));
+      },
+    },
+  );
+
+  // 100,000 rows, only the visible ones exist.
+  const rows = virtualList({
+    count: 100_000,
+    rowHeight: 28,
+    style: { flexGrow: 1, flexBasis: 0, backgroundColor: '#12151d', borderRadius: 8 },
+    createRow: () => view({ flexDirection: 'row', alignItems: 'center', padding: [0, 12, 0, 12] }, [text('', { color: '#8a91a6' })]),
+    bindRow: (row, i) => { row.children[0].text = `Row ${i + 1}`; },
+  });
+
+  app.mount(
+    text('Hello from the GPU', { color: '#e6e9f2', fontSize: 28, fontWeight: 'bold' }),
+    view({ flexDirection: 'row', alignItems: 'center', gap: 16 }, [button, label]),
+    rows.node,
+  );
+}
+
+main();
+```
+
+Run it:
+
+```sh
+npm start
+```
+
+For live reload while you work, run `npm run dev` in one terminal and `VITE_DEV_URL=http://localhost:5173 npx electron .` in another.
+
+---
+
+## Guide
+
+### Nodes
+
+Everything is a tree of three node kinds, made with factory functions:
+
+| Factory | Makes |
+|---|---|
+| `view(style?, children?, props?)` | a box (layout container, background, border, shadow) |
+| `text(content, style?, props?)` | a text run that wraps to its width |
+| `image(srcOrBitmap, style?, props?)` | an image (URL string, `ImageBitmap` or canvas) |
+
+`props` holds `{ name, hover, active, focus, tabIndex, role, label, onClick, onKeyDown }`.
+
+Nodes are retained: keep references and mutate them. Vellum redraws only on change.
+
+```ts
+label.text = 'Saved';                        // relayouts just what is needed
+card.setStyle({ backgroundColor: '#223' });  // paint-only: no layout
+list.appendChild(row); row.remove(); list.setChildren([...]);
+```
+
+### Styles
+
+`Style` is a typed, CSS-like object. Lengths are numbers in CSS pixels, `'50%'` or `'auto'`.
+
+- **Layout** (flexbox, single line; the default direction is `column`): `display`, `position` (`'absolute'` with `left/top/right/bottom`), `width`/`height` and their min/max, `flexDirection`, `justifyContent`, `alignItems`, `alignSelf`, `flexGrow`, `flexShrink`, `flexBasis`, `gap`, `padding`, `margin`, `overflow` (`'visible' | 'hidden' | 'scroll'`).
+- **Paint**: `backgroundColor`, `borderColor`, `borderWidth`, `borderRadius` (one value or four), `opacity`, `shadowColor`/`shadowBlur`/`shadowSpread`/`shadowOffsetX`/`shadowOffsetY`, `translateX`/`translateY`.
+- **Text** (inherited by children): `color`, `fontSize`, `fontFamily`, `fontWeight`, `lineHeight`, `textAlign`, `whiteSpace` (`'wrap' | 'nowrap'`).
+- **Other**: `scrollbarColor`, `scrollbarWidth`, `cursor`, `pointerEvents`.
+
+Changing a paint key (colours, opacity, translate, shadow) never runs layout. Changing a layout key relayouts only the dirty path.
+
+### Events
+
+```ts
+node.on('click', (e) => { ... });          // pointerdown/up/move/enter/leave, click, wheel,
+node.on('keydown', (e) => { ... });        // keydown/keyup, focus, blur, scroll, resize, layout
+root.on('keydown', keymap({ 'Mod+N': newNote, 'Escape': close })); // Mod = Cmd on macOS, Ctrl elsewhere
+```
+
+Events bubble from the target to the root (`e.stopPropagation()`, `e.preventDefault()`). A click fires on the common ancestor of press and release (primary button only), and `e.detail` counts double and triple clicks.
+
+### Animation
+
+```ts
+await node.animate({ translateY: -8, opacity: 0.6 }, { duration: 200, easing: 'easeOutCubic' });
+await node.animate({ backgroundColor: '#7c8cff' }, { spring: { stiffness: 300, damping: 20 } });
+```
+
+Numbers and colours interpolate. Animating paint-only keys costs no layout.
+
+### Scrolling and long lists
+
+Any `overflow: 'scroll'` view scrolls with the wheel, the keyboard (arrows, PageUp/PageDown, Home/End) and a draggable overlay scrollbar. Nested scrollers chain. Offscreen content is culled cheaply, so a plain scroll view of thousands of rows stays fast. For very long lists, `virtualList` keeps only the visible rows alive:
+
+```ts
+const list = virtualList({ count, rowHeight: 28, createRow, bindRow, style: { flexGrow: 1 } });
+list.scrollToIndex(500, 'center'); list.setCount(n); list.refreshIndex(i);
+```
+
+### Text input
+
+`textInput()` (single line) and `textArea()` (multi-line, wrapping) are drawn by Vellum but backed by a hidden native `<input>`/`<textarea>`. IME composition, the clipboard, undo/redo, spell-check menus and OS shortcuts all just work.
+
+```ts
+const search = textInput({ placeholder: 'Search…', label: 'Search', onChange: (v) => filter(v) });
+const notes = textArea({ value: '', style: { flexGrow: 1 }, onChange: save });
+```
+
+### Focus, keyboard and accessibility
+
+Give a node `tabIndex: 0` to put it in the Tab order. A `focus` style shows only for keyboard focus, like `:focus-visible`; a shadow with spread and no blur makes a crisp ring. Enter and Space activate buttons.
+
+Nodes with a `role` (`'button'`, `'tab'`, `'textbox'`, `'list'`, …) or a `label` are mirrored into an invisible DOM layer, so VoiceOver, NVDA and Narrator can read them and click them. Only on-screen nodes are mirrored: a 100,000-row list stays at about 70 elements.
+
+### Electron helpers (`vellum-ui/electron`)
+
+| Helper | What it does |
+|---|---|
+| `enableGpuAcceleration(app, opts?)` | Chromium switches for GPU rasterization, zero-copy and the discrete GPU (plus WebGPU/Vulkan on Linux). Call before `app.whenReady()`. |
+| `gpuWindowOptions(overrides?)` | Secure `BrowserWindow` defaults (sandbox, context isolation, no Node) and a dark backdrop, so the first frame doesn't flash white. |
+| `showWhenReady(win)` | Shows the window when its first frame is ready. |
+| `logGpuStatus(app)` | Logs whether WebGPU and GPU compositing are really on. |
+
+### App API
+
+```ts
+const app = await createApp(canvas, {
+  backend: 'auto',          // 'webgpu' | 'webgl2'
+  background: '#0b0d12',
+  rootStyle: { flexDirection: 'row' },
+  onFrame: (stats) => {},   // after each rendered frame
+  accessibility: true,
+  label: 'My app',
+});
+app.mount(...nodes);   app.root;   app.backend;   app.stats;   // { fps, frameMs, layoutMs, instances, drawCalls, didLayout, ... }
+app.requestFrame();    app.setBackground(c);   app.destroy();
+```
+
+The full typed API is exported from `vellum-ui` (see [`src/index.ts`](src/index.ts)).
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+  A[Node tree<br/>view / text / image] -->|setStyle, text, events| B[Style resolve<br/>dirty subtrees only]
+  B --> C[Flex layout<br/>incremental, cached]
+  C --> D[Draw list<br/>28-float quads, culled]
+  D --> E[One SDF shader<br/>WebGPU or WebGL2]
+  F[Glyph atlas<br/>Canvas2D raster] --> E
+```
+
+1. **Retained tree.** Mutations mark nodes dirty. A frame is scheduled only when something changed.
+2. **Incremental layout.** Measurements are cached per node across frames and dropped only along dirty paths. A label change in a 12,000-node tree relays out in about 0.04 ms.
+3. **Draw list.** One pass emits a flat `Float32Array` of instanced quads: rect, fill, border, radii, mode, UV and clip. Subtrees whose cached bounds fall outside the clip are skipped without being visited. The draw list is a pure data layer, unit-tested without a GPU.
+4. **One shader** draws rounded rects, borders, soft and crisp shadows, glyphs (from a shelf-packed atlas) and images, each with per-instance clipping. A typical screen is a single draw call.
+5. **Recovery.** If the GPU context is lost (driver reset, sleep), Vellum rebuilds the renderer and re-renders.
+
+## Limitations
+
+Vellum is young (v0.1). Things it does **not** do yet:
+
+- Flex wrap and CSS grid. Layout is single-line flexbox plus absolute positioning.
+- Rich text: mixed styles within one text node, inline links, bidirectional text and complex-script shaping (Arabic, Indic). It has no kerning, so text is a little wider than the DOM's.
+- Rotation, scale, gradients, filters, blur-behind.
+- Text selection outside `textInput`/`textArea`.
+- A11y is a mirror of roles, names and focus, not a full accessibility tree with every ARIA state.
+
+## Use with AI coding agents
+
+This repo is set up so coding agents (Claude Code, Codex, Cursor, Copilot…) can use and extend it without guessing:
+
+- [`AGENTS.md`](AGENTS.md) (also `CLAUDE.md`) is a compact guide to building apps with Vellum: API patterns, recipes, pitfalls, and the rules for changing the framework itself.
+- [`llms.txt`](llms.txt) is a short machine-readable index of the docs and source.
+- Both ship inside the npm package. An agent working in your app can read `node_modules/vellum-ui/AGENTS.md`.
+- The API is fully typed, the examples in `examples/` are small and real, and `npm run check` proves a change in seconds.
+
+## Development
+
+```sh
+npm install
+npm run dev          # demo in the browser at http://localhost:5199
+npm run electron     # demo in Electron
+npm run check        # typecheck + unit tests
+npm run e2e          # drives the demo in real Electron windows (WebGPU and WebGL2)
+npm run e2e:notes    # drives the notes example app
+npm run bench        # Vellum vs DOM benchmark → bench/results/latest.json
+```
+
+| Folder | |
+|---|---|
+| `src/` | the library (`core/`, `layout/`, `text/`, `render/`, `input/`, `widgets/`, `anim/`, `electron/`) |
+| `tests/` | vitest unit tests (headless, no GPU needed) |
+| `examples/demo` | dashboard, 100k-row list, animations |
+| `examples/notes` | a notes app built only on the public API |
+| `examples/compare`, `examples/baseline` | the same dashboard in Vellum and in plain DOM |
+| `examples/electron` | Electron launchers and end-to-end tests |
+| `bench/` | the benchmark suite |
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,67 @@
+{
+  "name": "vellum-ui",
+  "version": "0.1.0",
+  "description": "A GPU-accelerated retained-mode UI framework for Electron (WebGPU with WebGL2 fallback).",
+  "keywords": [
+    "electron",
+    "webgpu",
+    "webgl2",
+    "gpu",
+    "ui",
+    "ui-framework",
+    "retained-mode",
+    "flexbox",
+    "canvas",
+    "sdf",
+    "virtual-list"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/splashxmoon/vellum-ui.git"
+  },
+  "homepage": "https://github.com/splashxmoon/vellum-ui#readme",
+  "bugs": {
+    "url": "https://github.com/splashxmoon/vellum-ui/issues"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./electron": {
+      "types": "./dist/electron/main.d.ts",
+      "default": "./dist/electron/main.js"
+    }
+  },
+  "files": [
+    "dist",
+    "AGENTS.md",
+    "llms.txt"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "vite examples/demo --port 5199",
+    "build:demo": "vite build examples/demo --outDir ../../dist-demo --emptyOutDir",
+    "electron": "npm run build && npm run build:demo && electron examples/electron/main.mjs",
+    "smoke": "npm run build && npm run build:demo && VELLUM_SMOKE=1 electron examples/electron/main.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run test",
+    "e2e": "npm run build && npm run build:demo && electron examples/electron/e2e.mjs",
+    "build:notes": "vite build examples/notes --outDir ../../dist-notes --emptyOutDir --base ./",
+    "e2e:notes": "npm run build && npm run build:notes && electron examples/electron/e2e-notes.mjs",
+    "bench": "npm run build && tsc -p bench/tsconfig.json && vite build --config bench/vite.config.mjs && electron bench/main.mjs"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@webgpu/types": "^0.1.74",
+    "electron": "^45.7.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "sideEffects": false
+}

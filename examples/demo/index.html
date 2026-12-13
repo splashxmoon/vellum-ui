@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'" />
+    <title>Vellum — GPU UI for Electron</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0b0d12; overflow: hidden; }
+      #ui { display: block; width: 100vw; height: 100vh; touch-action: none; }
+      #error { color: #f87171; font: 14px system-ui; padding: 24px; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <canvas id="ui"></canvas>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
